@@ -21,11 +21,26 @@ async function validate() {
  try {
    await page.goto(instance.entry);
    await page.waitForSelector('#composer',{timeout:3500});
+   assert.equal(await page.title(),'榫合 | Tenmor · Agent 协作室');
+   const wordmark=page.locator('.brand-wordmark');
+   assert.equal(await wordmark.getAttribute('aria-label'),'榫合 | Tenmor');
+   assert.ok(await wordmark.locator('.bw-bar').isVisible());
+   assert.ok(await wordmark.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+   assert.equal(await page.locator('.greeting-brand h1').textContent(),'榫合 | Tenmor');
+   assert.ok(await page.locator('.greeting-lockup').isVisible());
    assert.equal(await page.locator('select').count(),0);
    assert.equal(await page.locator('#composer').evaluate(e=>e.tagName),'TEXTAREA');
    assert.match(await page.locator('.strategy').textContent(),/智能协作/);
    assert.match(await page.locator('#composer').getAttribute('placeholder'),/直接描述目标/);
    await screen(page,'empty');
+   const project=instance.store.getThread(instance.id).workspace;
+   const pill=page.locator('#composer-meta .workspace-pill');
+   await pill.click();await click(page,'assign-unassigned');
+   await pill.filter({hasText:'无项目归属'}).waitFor();
+   assert.equal(instance.store.getThread(instance.id).unassigned,true);
+   await pill.click();await page.locator('[data-a="assign-workspace"]').filter({hasText:path.basename(project)}).first().click();
+   await pill.filter({hasText:path.basename(project)}).waitFor();
+   assert.equal(instance.store.getThread(instance.id).workspace,project);
    await click(page,'members');await see(page,'本次会话成员');
    await click(page,'add-member');
    await page.locator('[data-a="join"][data-v="codex"]').click();
@@ -84,6 +99,15 @@ async function validate() {
    await page.setViewportSize({width:320,height:640});await page.waitForTimeout(400);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=320),true);
    await screen(page,'narrow');
+   await page.setViewportSize({width:1320,height:840});
+   const count=instance.store.listThreads().length;
+   await pill.click();await click(page,'assign-unassigned');
+   await pill.filter({hasText:'无项目归属'}).waitFor();
+   assert.equal(instance.store.listThreads().length,count+1);
+   assert.equal(instance.store.getThread(instance.id).workspace,project);
+   assert.ok(instance.store.getMessages(instance.id).length>0);
+   assert.ok(await page.locator('#history .prose').count()===0);
+   await screen(page,'unassigned');
    assert.deepEqual(errors,[]);
    console.log('Desktop controls, members, IME, drafts, activity, steering, themes, markdown and 320px passed.');
  }catch(e){console.log('page errors',errors);await screen(page,'error');throw e;}

@@ -34,6 +34,7 @@ try {
  const pane=page.frameLocator('iframe');
  const composer=pane.locator('#composer');
  await composer.waitFor();
+ assert.ok(html.includes('<title>榫合 | Tenmor · Agent 协作室</title>'));
  assert.match(await pane.locator('.strategy').textContent(),/智能协作/);
  await composer.fill('请检查登录问题并修复。');await composer.press('Enter');
  await pane.locator('.run-link').waitFor();

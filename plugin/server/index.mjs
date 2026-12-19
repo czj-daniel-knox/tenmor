@@ -94,7 +94,7 @@ const server = new McpServer({
 // 注册单文件 MCP App UI 资源（每次打开实时从磁盘读取，便于快速迭代）
 registerAppResource(
   server,
-  '榫合 Tenmor',
+  '榫合 | Tenmor',
   APP_URI,
   {
     description: '多 Agent 协作可视化聊天窗口',
@@ -110,7 +110,7 @@ registerAppResource(
     try {
       html = fs.readFileSync(cli.htmlPath, 'utf8');
     } catch {
-      html = `<!doctype html><html><body style="font-family:sans-serif;padding:16px"><h3>榫合 Tenmor UI 尚未构建</h3><p>缺少文件：${cli.htmlPath}</p></body></html>`;
+      html = `<!doctype html><html><body style="font-family:sans-serif;padding:16px"><h3>榫合 | Tenmor UI 尚未构建</h3><p>缺少文件：${cli.htmlPath}</p></body></html>`;
     }
     return {
       contents: [
@@ -129,7 +129,7 @@ registerAppTool(
   server,
   'collab_open_chat',
   {
-    title: '榫合 Tenmor',
+    title: '榫合 | Tenmor',
     description:
       '打开或刷新 多 Agent 协作聊天室面板，查看所有任务链、对话式工作摘要、共享状态卡和待承接派单。不消耗大模型额度。',
     inputSchema: {
@@ -142,8 +142,8 @@ registerAppTool(
       },
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'aux_pane', title: '榫合 Tenmor', hideFloatingComposer: true },
-          { type: 'global', title: '榫合 Tenmor' },
+          { type: 'aux_pane', title: '榫合 | Tenmor', hideFloatingComposer: true },
+          { type: 'global', title: '榫合 | Tenmor' },
         ],
       },
     },
@@ -154,8 +154,8 @@ registerAppTool(
     });
     const active = snapshot.active_thread;
     const summaryText = active
-      ? `已打开榫合 Tenmor（Agent 协作室）。当前任务链：${active.title}（ID: ${active.thread_id}，主控: ${active.lead}，状态: ${active.status}，共 ${snapshot.messages.length} 条记录）。`
-      : '已打开榫合 Tenmor（Agent 协作室）。当前暂无历史协作任务链。';
+      ? `已打开榫合 | Tenmor（Agent 协作室）。当前任务链：${active.title}（ID: ${active.thread_id}，主控: ${active.lead}，状态: ${active.status}，共 ${snapshot.messages.length} 条记录）。`
+      : '已打开榫合 | Tenmor（Agent 协作室）。当前暂无历史协作任务链。';
     return {
       content: [{ type: 'text', text: summaryText }],
       structuredContent: snapshot,
@@ -1237,9 +1237,9 @@ registerAppTool(
 server.registerTool(
   'collab_open_studio',
   {
-    title: '唤起独立榫合 Tenmor 桌面窗口',
+    title: '唤起独立榫合 | Tenmor 桌面窗口',
     description:
-      '打开独立的「榫合 Tenmor · Agent 协作室」三栏桌面窗口（左栏会话管理、中栏群聊与全能输入框、右栏任务状态与 Diff），支持从 Antigravity 与 Codex 两侧一键唤起或聚焦指定协作会话。不消耗大模型额度。',
+      '打开独立的「榫合 | Tenmor · Agent 协作室」三栏桌面窗口（左栏会话管理、中栏群聊与全能输入框、右栏任务状态与 Diff），支持从 Antigravity 与 Codex 两侧一键唤起或聚焦指定协作会话。不消耗大模型额度。',
     inputSchema: {
       thread_id: z.string().optional().describe('可选：直接定位到指定的协作会话 ID'),
       dry_run: z.boolean().optional().describe('仅校验端口与启动参数，不实际弹窗'),
@@ -1252,7 +1252,7 @@ server.registerTool(
       dryRun: Boolean(args.dry_run),
     });
     return {
-      content: [{ type: 'text', text: res.note || (res.ok ? '已唤起榫合 Tenmor' : '唤起失败') }],
+      content: [{ type: 'text', text: res.note || (res.ok ? '已唤起榫合 | Tenmor' : '唤起失败') }],
       structuredContent: res,
     };
   },

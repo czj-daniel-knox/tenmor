@@ -10,7 +10,7 @@ internal sealed class Shell: Form {
     readonly string boundsFile=Path.Combine(Program.Root,"runtime","window.json");
     readonly NotifyIcon tray;
     readonly WebView2 web=new(){Dock=DockStyle.Fill,DefaultBackgroundColor=Color.White,Visible=false};
-    readonly Label status=new(){Text="正在启动榫合 Tenmor…",TextAlign=ContentAlignment.MiddleCenter,Dock=DockStyle.Fill,Font=new Font("Microsoft YaHei UI",11)};
+    readonly Label status=new(){Text="正在启动榫合 | Tenmor…",TextAlign=ContentAlignment.MiddleCenter,Dock=DockStyle.Fill,Font=new Font("Microsoft YaHei UI",11)};
     readonly CancellationTokenSource lifetime=new();
     readonly ContextMenuStrip menu=new();
     Request target;
@@ -21,7 +21,7 @@ internal sealed class Shell: Form {
     [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr hwnd,int key,ref int value,int size);
     public Shell(Request initial){
         target=initial;
-        Text="榫合 Tenmor · Agent 协作室";Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        Text="榫合 | Tenmor · Agent 协作室";Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         StartPosition=FormStartPosition.Manual;
         BackColor=Color.White;MinimumSize=new Size(700,490);
         var work=Screen.PrimaryScreen?.WorkingArea??new Rectangle(0,0,1320,820);
@@ -40,11 +40,11 @@ internal sealed class Shell: Form {
             }
         }catch{}
         Controls.Add(status);Controls.Add(web);
-        menu.Items.Add("打开榫合 Tenmor",null,(_,_)=>Receive(new Request()));
+        menu.Items.Add("打开榫合 | Tenmor",null,(_,_)=>Receive(new Request()));
         menu.Items.Add("Agent 与模型",null,(_,_)=>Receive(new Request(settings:"connections")));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出窗口（任务继续）",null,(_,_)=>Receive(new Request(quit:true)));
-        tray=new NotifyIcon{Text="榫合 Tenmor · Agent 协作室",Icon=Icon,Visible=true,ContextMenuStrip=menu};
+        tray=new NotifyIcon{Text="榫合 | Tenmor · Agent 协作室",Icon=Icon,Visible=true,ContextMenuStrip=menu};
         tray.MouseClick+=(_,e)=>{if(e.Button==MouseButtons.Left)Receive(new Request());};
         Shown+=async(_,_)=>{_ = Inbox();await StartPage();};
         Resize+=(_,_)=>{if(WindowState!=FormWindowState.Minimized)maximized=WindowState==FormWindowState.Maximized;};

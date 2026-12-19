@@ -733,7 +733,7 @@ export async function dispatchToAntigravity({ runtime, title, prompt, model = ''
       dryRun: false,
       conversationId: '',
       mode: 'queued_for_panel',
-      note: '当前未检测到运行中的 Antigravity 本地连接信息，任务已写入「榫合 Tenmor」待承接队列，打开侧边栏点击「承接任务」即可执行。',
+      note: '当前未检测到运行中的 Antigravity 本地连接信息，任务已写入「榫合 | Tenmor」待承接队列，打开侧边栏点击「承接任务」即可执行。',
     };
   }
 
@@ -785,7 +785,7 @@ export async function dispatchToAntigravity({ runtime, title, prompt, model = ''
       dryRun: false,
       conversationId: '',
       mode: 'queued_for_panel',
-      note: `Antigravity 当前未在线或端口已变更（${err.message}），任务已保存在「榫合 Tenmor」待承接队列。`,
+      note: `Antigravity 当前未在线或端口已变更（${err.message}），任务已保存在「榫合 | Tenmor」待承接队列。`,
     };
   }
 }

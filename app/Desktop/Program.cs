@@ -52,7 +52,7 @@ internal static class Program {
             return 0;
         }catch(Exception e) {
             Log(e.Message);
-            if(!message.quit)MessageBox.Show("无法打开榫合 Tenmor。\n"+e.Message,"榫合 Tenmor",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            if(!message.quit)MessageBox.Show("无法打开榫合 | Tenmor。\n"+e.Message,"榫合 | Tenmor",MessageBoxButtons.OK,MessageBoxIcon.Error);
             return 2;
         }finally{if(first)mutex.ReleaseMutex();}
     }
