@@ -1,4 +1,4 @@
-import {$,$$,act,h,row,I,B,avatar,empty,base,when,textInput,label,checked} from './kit.js';
+import {$,$$,act,h,row,I,B,avatar,empty,base,samePath,isUnassigned,when,textInput,label,checked} from './kit.js';
 import {mountFiles} from './files.js';
 
 export function mountActions(s) {
@@ -81,13 +81,42 @@ export function mountActions(s) {
    if(!filtered.length){s.closeMenu();return;}
    s.pop(el,'<h5>直接发给</h5>'+filtered.map(p=>`<button class="row" ${act('mention',p.id)}>${avatar(p.kind,20)}<span class="grow clip">${h(p.name)}</span><small>${p.kind==='api'?'仅审阅':p.id===s.thread.lead_id?'主 Agent':'本地'}</small></button>`).join(''),'','mention');
  };
+ const applyWorkspace=async(workspace,unassigned=false)=>{
+   s.closeAll();
+   const blank=!!s.id&&!s.messages.length&&!s.runs.length&&!s.busy;
+   if(blank) {
+     await s.patch(s.id,unassigned?{unassigned:true}:{workspace,unassigned:false});
+     s.notice(unassigned?'已设为无项目归属（默认工作区）':'已切换项目 · '+base(workspace));
+     return;
+   }
+   await s.create(unassigned?'':workspace,{unassigned});
+ };
  Object.assign(s.a,{
   reconnect:()=>location.reload(),nav:()=>{s.navOpen=!s.navOpen;if(!s.small)s.save('nav',s.navOpen);s.layout();},
+  'workspace-menu':async(_,el)=>{
+    s.workspaces=await s.api('workspaces');
+    const appWs=s.config?.app_workspace||'';
+    const curUnassigned=isUnassigned(s,s.thread);
+    const blank=!!s.id&&!s.messages.length&&!s.runs.length&&!s.busy;
+    const list=s.workspaces.filter(w=>!samePath(w.path,appWs));
+    s.pop(el,`<h5>${blank?'当前会话项目归属':'切换项目（将新建会话）'}</h5>`+
+      `<button type="button" class="row" ${act('assign-unassigned')}>${I('Inbox')}<div class="grow clip">无项目归属<small class="clip">默认工作区 · workspace</small></div>${checked(curUnassigned)}</button>`+
+      (list.length?'<hr>'+list.slice(0,12).map(w=>`<button type="button" class="row" ${act('assign-workspace',w.path)}>${I('Folder')}<div class="grow clip">${h(w.name)}<small class="clip">${h(w.path)}</small></div>${checked(!curUnassigned&&samePath(w.path,s.thread?.workspace))}</button>`).join(''):'')+
+      '<hr>'+row('pick-assign','FolderPlus','选择其他文件夹…'));
+  },
+  'assign-unassigned':()=>applyWorkspace('',true),
+  'assign-workspace':p=>applyWorkspace(p,false),
+  'pick-assign':async()=>{const v=await s.api('pick');if(v.path)await applyWorkspace(v.path,false);},
   new:async(_,el)=>{
     s.workspaces=await s.api('workspaces');
-    s.listDialog('projects','新建会话','搜索最近的项目',q=>row('pick','FolderPlus','选择其他文件夹')+'<hr>'+
-       s.workspaces.filter(w=>w.path.toLowerCase().includes(q)).map(w=>`<button class="row" ${act('create',w.path)}>${I('Folder')}<div class="grow clip">${h(w.name)}<small class="clip">${h(w.path)}</small></div>${checked(w.path===s.thread?.workspace)}</button>`).join(''));
+    const appWs=s.config?.app_workspace||'';
+    const curUnassigned=isUnassigned(s,s.thread);
+    const list=s.workspaces.filter(w=>!samePath(w.path,appWs));
+    s.listDialog('projects','新建会话','搜索最近的项目',q=>`<button type="button" class="row" ${act('create-unassigned')}>${I('Inbox')}<div class="grow clip">无项目归属<small class="clip">默认工作区 · workspace</small></div>${checked(curUnassigned)}</button>`+
+       row('pick','FolderPlus','选择其他文件夹')+'<hr>'+
+       list.filter(w=>w.path.toLowerCase().includes(q)||w.name.toLowerCase().includes(q)).map(w=>`<button type="button" class="row" ${act('create',w.path)}>${I('Folder')}<div class="grow clip">${h(w.name)}<small class="clip">${h(w.path)}</small></div>${checked(!curUnassigned&&samePath(w.path,s.thread?.workspace))}</button>`).join(''));
   },
+  'create-unassigned':()=>s.create('',{unassigned:true}),
   create:p=>s.create(p),pick:async()=>{const v=await s.api('pick');if(v.path)await s.create(v.path);},
   group:key=>{if(s.closed.has(key))s.closed.delete(key);else s.closed.add(key);s.drawNav();},
   room:id=>s.open(id),search:v=>s.search(v),

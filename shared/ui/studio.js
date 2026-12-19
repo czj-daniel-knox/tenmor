@@ -1,6 +1,6 @@
 import {routeWarning} from './controls.js';
 import {routingTarget} from '../policy.mjs';
-import {$,$$,act,I,B,h,logo,base,avatar,elapsed,modelFull} from './kit.js';
+import {$,$$,act,I,B,h,logo,greetingLockup,isUnassigned,workspaceLabel,base,avatar,elapsed,modelFull} from './kit.js';
 import {nav,header,toolbar,progress,message} from './chat.js';
 import {mountPanels} from './inspect.js';
 import {mountDialogs} from './dialogs.js';
@@ -37,8 +37,8 @@ export async function mount(bridge) {
  $('#app').innerHTML=`<div id="workspace" class="${bridge.plugin?'embed':''}">
    <aside id="nav"></aside><div class="grip" data-grip="left"></div>
    <main id="center"><header id="header"></header><div id="feed" class="scroll"><div id="history"></div></div>
-   <div id="bottom"><div class="greeting">${logo(46)}<div class="greeting-brand"><h1>榫合 Tenmor</h1><p class="greeting-sub">Agent 协作室 · Where Agents Work Together</p></div><button ${act('new')} class="hint workspace-name"></button></div>
-    <div id="pending"></div><div id="composer-wrap">
+   <div id="bottom"><div class="greeting">${logo(168)}${greetingLockup}</div>
+    <div id="pending"></div><div id="composer-meta"><button type="button" ${act('workspace-menu')} class="workspace-pill workspace-name"></button></div><div id="composer-wrap">
      <div id="attachments"></div><textarea id="composer" rows="2" placeholder="描述任务，输入 @ 提及成员…" aria-label="群聊消息"></textarea>
      <div id="toolbar"></div>
     </div><div id="caption"></div></div>
@@ -94,7 +94,7 @@ export async function mount(bridge) {
   shell.classList.toggle('has-nav',s.navOpen);
   shell.classList.toggle('has-panel',!!s.panel);
   shell.classList.toggle('blank',!s.messages.length&&!s.runs.length);
-  shell.style.setProperty('--nav',Math.min(Math.max(190,saved('left',232)),Math.max(190,innerWidth*.31))+'px');
+  shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',244)),Math.max(204,innerWidth*.31))+'px');
   shell.style.setProperty('--right',Math.min(Math.max(298,saved('right',360)),Math.max(300,innerWidth-(s.navOpen&&!narrow?670:415)))+'px');
   replace('#header',header(s));
  };
@@ -113,7 +113,10 @@ export async function mount(bridge) {
    replace('#attachments',(s.memo?B('memo','StickyNote','退出备忘模式','','chip','备忘 ×'):'')+
     s.files.map(a=>`<div class="chip">${B('preview','FileText',a.name,a.id,'',a.name)}${B('detach','X','移除附件',a.id,'tiny')}</div>`).join(''));
    replace('#pending',(s.room?.followups||[]).filter(f=>!f.task_id&&['sending','failed','queued','paused'].includes(f.status)).map(followItem).join(''));
-   replace('.workspace-name',I('Folder',15)+'<span class="clip">'+h(base(s.thread?.workspace||s.config.default_workspace))+'</span>'+I('ChevronDown',13));
+   const unassigned=isUnassigned(s,s.thread);
+   const wsBtn=$('.workspace-name');
+   if(wsBtn) wsBtn.title=unassigned?'无项目归属 · 默认工作区：'+(s.thread?.workspace||s.config.app_workspace||s.config.default_workspace):(s.thread?.workspace||s.config.default_workspace||'');
+   replace('.workspace-name',I(unassigned?'Inbox':'Folder',15)+'<span class="clip">'+h(workspaceLabel(s,s.thread))+'</span>'+I('ChevronDown',13));
    replace('#caption',!s.online?'正在重新连接…':s.memo?'备忘仅保存在当前会话':routeWarning(s,tag)?routeWarning(s,tag):tag?.kind==='api'?'将发给 '+h(tag.name)+' · 仅发送本条正文与所选附件':
     pending?'下一轮主 Agent · '+h(s.members.find(p=>p.id===pending)?.name):s.busy?'可继续发送补充要求，送达状态见活动':who?`<button ${act('members')}>由 ${h(who.name)} 主持${I('ChevronDown',11)}</button>`:'选择工作项目后即可开始');
    s.autoSize(editor);
@@ -179,9 +182,10 @@ export async function mount(bridge) {
    if(turn!==navigation)return false;
    s.showRoom(next);editor.focus();return true;
  };
- s.create=async (workspace)=>{
+ s.create=async (workspace,opts={})=>{
    const turn=++navigation;
-   const t=await s.api('create',{workspace:workspace||s.config.default_workspace});
+   const payload=opts.unassigned?{unassigned:true}:{workspace:workspace||s.config.default_workspace};
+   const t=await s.api('create',payload);
    s.refreshThreads(t);if(turn!==navigation)return false;
    return s.open(t.thread_id);
  };

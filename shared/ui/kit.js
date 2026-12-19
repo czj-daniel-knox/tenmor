@@ -38,6 +38,16 @@ export const $=(s,scope=document)=>scope.querySelector(s);
 export const $$=(s,scope=document)=>Array.from(scope.querySelectorAll(s));
 export const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const base=s=>String(s||'').split(/[\\/]/).filter(Boolean).pop()||'工作区';
+export const samePath=(a,b)=>!!a&&!!b&&String(a).replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()===String(b).replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
+export function isUnassigned(s,thread=s?.thread) {
+  if(!thread) return true;
+  if(typeof thread.unassigned==='boolean') return thread.unassigned;
+  const appWs=s?.config?.app_workspace;
+  return !!appWs && samePath(thread.workspace,appWs);
+}
+export function workspaceLabel(s,thread=s?.thread) {
+  return isUnassigned(s,thread)?'无项目归属':base(thread?.workspace||s?.config?.default_workspace);
+}
 export function I(name,size=16,cls='') {
   const body=icons[name]||icons.Info;
   return `<svg class="ico ${cls}" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${body.map(([tag,a])=>'<'+tag+' '+Object.entries(a).map(([k,v])=>k+'="'+h(v)+'"').join(' ')+'/>').join('')}</svg>`;
@@ -49,6 +59,9 @@ export function B(a,icon,title,v='',cls='',label='',size=16) {
 export const row=(a,icon,name,v='',trailing='',cls='')=>`<button type="button" class="row ${cls}" ${act(a,v)}>${icon?I(icon):''}<span class="grow clip">${h(name)}</span>${trailing}</button>`;
 export const checked=yes=>yes?I('Check',16,'accent'):'';
 export const logo=(size=26)=>`<img class="brand" width="${size}" height="${size}" src="${brandIcon}" alt="" aria-hidden="true" draggable="false">`;
+export const brandName='榫合 <span class="brand-divider" aria-hidden="true">|</span> Tenmor';
+export const navWordmark='<strong class="brand-wordmark" aria-label="榫合 | Tenmor"><span class="bw-zh">榫合</span><span class="bw-bar" aria-hidden="true"></span><span class="bw-en">Tenmor</span></strong>';
+export const greetingLockup=`<div class="greeting-brand"><h1 class="sr-only">榫合 | Tenmor</h1><svg class="greeting-lockup" viewBox="0 0 600 124" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="榫合 | Tenmor — Agent 协作室 · Where Agents Work Together"><defs><linearGradient id="tenmor-g-zh" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#3E36C8"/><stop offset="55%" stop-color="#6E40B8"/><stop offset="100%" stop-color="#A64690"/></linearGradient><linearGradient id="tenmor-g-bar" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#F2B16D"/><stop offset="50%" stop-color="#DF7E95"/><stop offset="100%" stop-color="#A472C9"/></linearGradient><linearGradient id="tenmor-g-en" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F38D44"/><stop offset="28%" stop-color="#EB577E"/><stop offset="62%" stop-color="#7568DE"/><stop offset="100%" stop-color="#15B0A0"/></linearGradient></defs><text x="122" y="62" font-family="'Microsoft YaHei UI','PingFang SC',sans-serif" font-size="48" font-weight="800" fill="url(#tenmor-g-zh)" letter-spacing="2">榫合</text><rect x="240" y="14" width="3.2" height="52" rx="1.6" fill="url(#tenmor-g-bar)"/><text x="256" y="64" font-family="'Segoe Script','Brush Script MT','Lucida Handwriting',cursive" font-size="53" font-weight="700" font-style="italic" fill="url(#tenmor-g-en)" letter-spacing="-0.8">Tenmor</text><g transform="translate(46,87)"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z" fill="#A78BFA" opacity="0.9"/><path d="M27 -4 L28.4 0.6 L33 2 L28.4 3.4 L27 8 L25.6 3.4 L21 2 L25.6 0.6 Z" fill="#FDBA74" opacity="0.92"/><circle cx="24" cy="20" r="2.2" fill="#5EEAD4" opacity="0.88"/></g><text x="300" y="104" text-anchor="middle" font-family="'Microsoft YaHei UI','Segoe UI',sans-serif" font-size="18.5" font-weight="500" fill="currentColor" letter-spacing="0.4">Agent 协作室 · Where Agents Work Together</text><g transform="translate(522,85)"><path d="M18 2 L20.8 11.2 L30 14 L20.8 16.8 L18 26 L15.2 16.8 L6 14 L15.2 11.2 Z" fill="#FDBA74" opacity="0.92"/><path d="M5 -2 L6.3 2.2 L10.5 3.5 L6.3 4.8 L5 9 L3.7 4.8 L-0.5 3.5 L3.7 2.2 Z" fill="#A78BFA" opacity="0.85"/><path d="M6 19 L7.1 22.6 L10.6 23.7 L7.1 24.8 L6 28.4 L4.9 24.8 L1.4 23.7 L4.9 22.6 Z" fill="#5EEAD4" opacity="0.9"/></g></svg></div>`;
 export function avatar(kind,size=24) {
   const icon=kind==='codex'?`<img class="for-light" src="${codexLight}" alt=""><img class="for-dark" src="${codexDark}" alt="">`:
     kind==='antigravity'||kind==='pi'?`<img src="${kind==='pi'?piIcon:antigravityIcon}" alt="">`:'';
