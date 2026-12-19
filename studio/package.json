@@ -1,0 +1,12 @@
+{
+  "name": "agent-collab-studio",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "description": "榫合 Tenmor · Agent 协作室桌面工作台与共享调度服务",
+  "scripts": {
+    "start:daemon": "node server/daemon.mjs",
+    "launch": "node bin/launch-studio.mjs",
+    "test": "node --test ../tests/*.test.mjs"
+  }
+}

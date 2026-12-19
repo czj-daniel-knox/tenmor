@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup>
+  <OutputType>WinExe</OutputType>
+  <TargetFramework>net8.0-windows</TargetFramework>
+  <UseWindowsForms>true</UseWindowsForms>
+  <ImplicitUsings>enable</ImplicitUsings>
+  <Nullable>enable</Nullable>
+  <AssemblyName>AgentCollab</AssemblyName>
+  <ApplicationIcon>app.ico</ApplicationIcon>
+  <Company>Tenmor</Company>
+  <Product>榫合 Tenmor</Product>
+  <Version>2.1.0</Version>
+  <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  <PlatformTarget>x64</PlatformTarget>
+ </PropertyGroup>
+ <ItemGroup>
+  <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+ </ItemGroup>
+ <Target Name="UseOnlyWinFormsWebView" BeforeTargets="ResolveAssemblyReferences">
+  <ItemGroup>
+   <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+  </ItemGroup>
+ </Target>
+</Project>

@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+plugin/node_modules/
+
+# Local runtime data, caches, backups & tools
+data/
+cache/
+runtime/
+logs/
+temp/
+tools/
+backups/
+workspace/
+
+# Generated UI bundles (rebuilt via npm run build:ui)
+plugin/dist/
+studio/web/app.js
+studio/web/styles.css
+studio/web/index.html
+
+# .NET / Desktop build outputs
+app/bin/
+app/*/bin/
+app/*/obj/
+app/node.txt
+*.exe
+*.dll
+*.pdb
+
+# Environment, secrets & local overrides
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.log
+*.bak
+.DS_Store
+Thumbs.db

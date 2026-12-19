@@ -1,0 +1,20 @@
+{
+  "name": "tenmor",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "榫合 Tenmor · Agent 协作室 — Where Agents Work Together. Local-first multi-agent orchestration studio & MCP sidebar.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "setup": "npm --prefix plugin install && npm --prefix plugin run build:ui",
+    "build:ui": "npm --prefix plugin run build:ui",
+    "start": "node studio/bin/start-web.mjs --open",
+    "start:web": "node studio/bin/start-web.mjs",
+    "start:daemon": "node studio/server/daemon.mjs",
+    "build:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File app/Build.ps1",
+    "test": "node -e \"import('node:fs').then(fs=>fs.mkdirSync('temp',{recursive:true}))\" && node --test tests/*.test.mjs"
+  }
+}

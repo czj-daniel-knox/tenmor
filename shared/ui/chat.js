@@ -1,0 +1,108 @@
+import {modeControl,strategyButton} from './controls.js';
+import {$,$$,act,B,I,row,h,base,when,shortTime,logo,avatar,prose,label,modelName,modelFull,ring,elapsed,effortLabel,effectiveEffort} from './kit.js';
+
+export function nav(s) {
+ const threads=s.threads.filter(t=>!t.archived);
+ const attention=threads.filter(t=>s.attention.has(t.thread_id)||['attention','quota','failed','paused','partial'].includes(t.status));
+ const running=threads.filter(t=>t.status==='running');
+ const pinned=threads.filter(t=>t.pinned);
+ const item=t=>`<div class="nav-row ${t.thread_id===s.id?'chosen':''}"><button ${act('room',t.thread_id)} class="conversation" title="${h(t.title)}">
+  ${s.attention.has(t.thread_id)?I('CircleHelp',14,'warn'):t.status==='running'?I('LoaderCircle',13,'spin'):''}<span class="clip">${h(t.title)}</span>
+ </button>${B('thread-menu','Ellipsis','会话操作',t.thread_id,'tiny')}</div>`;
+ const projects=new Map();
+ for(const t of threads) if(!t.pinned) {
+   const path=t.workspace||s.config.default_workspace;
+   if(!projects.has(path))projects.set(path,[]);
+   projects.get(path).push(t);
+ }
+ const group=(key,name,list,icon,allow=false)=>{
+   const closed=s.closed.has(key);
+   return `<section><div class="group-head"><button ${act('group',key)} title="${h(key)}" aria-expanded="${!closed}">${I(closed?'ChevronRight':'ChevronDown',12)}${I(icon,15)}<span class="clip">${h(name)}</span></button>${allow?B('create','Plus','在此项目中新建会话',key,'tiny'):''}</div>
+   ${closed?'':list.map(item).join('')}</section>`;
+ };
+ const count=n=>n?'<small class="number">'+n+'</small>':'';
+ return `<header class="brand-head">${logo(26)}<div class="brand-copy"><strong>榫合 Tenmor</strong><span class="brand-sub">Agent 协作室<br>Where Agents Work Together</span></div>${B('nav','PanelLeft','收起导航')}</header>
+  <div class="quick">
+   ${row('new','SquarePen','新建会话','', '<kbd>Ctrl N</kbd>','new')}
+   ${row('search','Search','搜索','', '<kbd>Ctrl K</kbd>')}
+   ${row('search','Inbox','待我处理','attention',count(attention.length))}
+   ${row('search','Activity','进行中','running',count(running.length))}
+  </div>
+  <div class="scroll nav-list">
+   ${pinned.length?group('置顶','置顶',pinned,'Pin'):''}
+   <div class="group-label">项目<span class="grow"></span>${B('new','FolderPlus','选择工作项目','','tiny')}</div>
+   ${[...projects].map(([key,list])=>group(key,base(key),list,'Folder',true)).join('')}
+   ${!projects.size?'<div class="hint nav-tip">新会话会按项目显示在这里</div>':''}
+  </div>
+  <div class="nav-bottom">${row('settings','Settings','设置','',`<span class="muted status"><i class="led ${s.online?'':'off'}"></i>${s.online?'已连接':'重连中'}</span>`)}</div>`;
+}
+export function header(s) {
+ const t=s.thread, count=s.tasks().filter(t=>t.status==='attention').length;
+ const people=`<button class="people" ${act('members')} title="本次会话成员" aria-label="本次会话成员">${s.members.slice(0,4).map(p=>avatar(p.kind,24)).join('')}<span class="avatar more">${s.members.length>4?'+'+(s.members.length-4):I('Plus',14)}</span></button>`;
+ return `<div class="crumbs">${s.plugin?B('nav','Menu','切换会话'):s.navOpen&&!s.small?'':B('nav','PanelLeft','打开导航')}
+   <button class="crumb-project" ${act('new')} title="${h(t?.workspace)}">${h(base(t?.workspace||s.config.default_workspace))}</button><span class="slash">/</span>
+   <button class="thread-title" ${act(s.plugin?'nav':'thread-menu',s.id)}><span class="clip">${h(t?.title||'新会话')}</span>${I('ChevronDown',13)}</button></div>
+  <div class="head-tools">${s.plugin?'':people}${B('outline','History','会话目录','','outline-open','',17)}${B('activity','ListChecks','活动','','head-tab '+(s.panel==='activity'?'selected':''),s.plugin?'':'活动',17)}
+  ${count?`<span class="badge">${count}</span>`:''}
+  ${s.plugin?B('desktop','ExternalLink','打开独立窗口')+B('more','Ellipsis','更多操作'):
+   B('diff','FileDiff','变更','','head-tab '+(s.panel==='diff'?'selected':''),'变更',16)+B('toggle-panel','PanelRight',s.panel?'收起侧栏':'打开侧栏')}</div>`;
+}
+export function toolbar(s) {
+ const p=s.lead, c=s.conn(p);
+ const can=s.busy;
+ const left=s.usage?.[0];
+ const icon=left?ring(100-left.used):'';
+ const m=c?.models?.find(x=>x.id===p?.model), effort=effectiveEffort(p,c);
+ return `<div class="compose-left">
+   ${B('add','Plus','添加文件、技能或引用','','add', '',19)}
+   <button class="model-btn compact" ${act('model',p?.id)} title="${h(modelFull(p,c))}">${avatar(p?.kind||'antigravity',17)}<span class="clip">${h(modelName(p,c))}</span>
+   ${effort?'<small>'+h(effortLabel(m,effort))+'</small>':''}${I('ChevronDown',12)}</button>
+   ${B('members','Users','选择成员','','compact members-btn','成员')}
+   ${strategyButton(s)}
+   </div>
+   <div class="compose-right">
+   ${s.usage?.length?`<button class="icon-btn meter" ${act('usage')} title="查看 Codex 额度">${icon}</button>`:''}
+   ${modeControl(s)}
+   ${can?B('stop','Square','停止本轮','','stop'):''}
+   ${B('send','ArrowUp',s.memo?'保存备忘':can?'补充要求':'发送','','send','',19)}
+  </div>`;
+}
+export function fileLine(file,show=true) {
+  const doc=/\.(docx?|md|pdf|txt|xlsx|pptx)$/i.test(file);
+  return `<div class="file-line" title="${h(file)}"><span class="file-ico">${I(doc?'FileText':'FileCode',19)}</span><div class="grow clip"><strong>${h(base(file))}</strong>
+   <small>${h(doc?'文档':file)}</small></div>${doc?B('open-file','','打开',file,'compact','打开'):B('diff-file','FileDiff','查看变更',file)}
+  ${show?B('locate','FolderOpen','在文件夹中显示',file):''}</div>`;
+}
+export function progress(run) {
+  const work=run.tasks.filter(t=>t.phase==='work');
+  const pool=work.length?work:run.tasks;
+  const count=pool.filter(t=>t.status==='completed').length;
+  const current=pool.find(t=>t.status==='running'||t.status==='attention');
+  const waiting=run.status==='attention', active=['running','attention'].includes(run.status),ok=run.status==='completed';
+  const duration=elapsed(run.created_at,run.ended_at);
+  const summary=waiting?'待我处理'+(current?' · '+current.name:''):active?(current?'正在协作 · '+current.name+' · '+current.title:'正在协作'):ok?'协作完成':label(run.status);
+  const meta=pool.length>1?` · ${count}/${pool.length} 项完成`:ok&&duration?' · '+duration:'';
+  const steps=work.length?`<div class="plan-steps">${work.slice(0,5).map(t=>`<button type="button" class="plan-step ${h(t.status)}" ${act('task',t.id)}>${I(t.status==='running'?'LoaderCircle':t.status==='completed'?'Check':t.status==='failed'||t.status==='attention'?'TriangleAlert':'Clock',12,t.status==='running'?'spin':'')}<b class="clip">${h(t.name)}</b><span class="clip">${h(t.title)}</span><small>${h(label(t.status))}</small></button>`).join('')}${work.length>5?`<button type="button" class="plan-step more" ${act('show-run',run.id)}><small>另有 ${work.length-5} 项任务，点击查看全部</small></button>`:''}</div>`:'';
+  return `<div class="run-block"><button class="run-link ${!ok&&!active?'warn':''}" ${act('show-run',run.id)}>${waiting?I('CircleHelp',15,'warn'):active?I('LoaderCircle',15,'spin'):I(ok?'CircleCheck':'TriangleAlert',15)}
+   <span class="clip">${h(summary+meta)}</span>${I('ChevronRight',13)}</button>${steps}</div>`;
+}
+export function message(s,m,last) {
+ const mine=m.sender==='user',memo=m.kind==='memo',who=m.display_name||({user:'你',antigravity:'Antigravity',codex:'Codex',system:'协作室'})[m.sender]||m.sender;
+ const first=!mine && (last?.sender!==m.sender||last?.participant_id!==m.participant_id||last?.run_id!==m.run_id);
+ const kind=mine?'mine':m.sender==='system'?'system-msg':'agent';
+ const marked=s.thread?.bookmarks?.includes(m.id);
+ const actions=B('copy','Copy','复制消息',m.id)+B('quote','Quote','引用',m.id)+B('bookmark',marked?'BookmarkCheck':'Bookmark',marked?'取消书签':'添加书签',m.id,marked?'accent':'')+(m.task_id?B('task','ListChecks','查看活动详情',m.task_id):'');
+ const raw=m.summary||m.title||'';
+ const titleLine=!mine&&m.title&&m.summary&&m.title.trim()!==m.summary.trim()&&!m.summary.trim().startsWith('#')?`<div class="msg-title">${h(m.title)}</div>`:'';
+ const metaLines=!mine&&(m.verification||m.next_step)?`<div class="msg-meta">${m.verification?`<div><b>核验与变更</b><div class="prose">${prose(m.verification)}</div></div>`:''}${m.next_step?`<div><b>下一步</b><div class="prose">${prose(m.next_step)}</div></div>`:''}</div>`:'';
+ const long=raw.length>3200 || raw.split('\n').length>68;
+ return `<article class="message ${kind} ${memo?'memo':''} ${!mine&&!first?'continued':''}" data-msg="${h(m.id)}">
+  ${first?`<header>${m.sender==='system'?logo(18):avatar(m.sender,21)}<b>${h(who)}</b>${m.model?`<span class="model-hint clip">${h(m.model)}</span>`:''}</header>`:''}
+  ${memo?`<div class="memo-mark">${I('StickyNote',13)} 仅备忘</div>`:''}
+  ${m.attachments?.length?`<div class="file-chips">${m.attachments.map(a=>typeof a==='object'?B('preview','FileText',a.name,a.id,'chip',a.name):'').join('')}</div>`:''}
+  ${titleLine}<div class="${mine?'bubble':'prose'} ${long?'long':''}">${mine?h(raw):prose(raw)}</div>
+  ${long?B('expand','ChevronDown','展开全文',m.id,'text-link','展开全文'):''}
+  ${metaLines}
+  ${!mine?(m.files||[]).slice(0,4).map(f=>fileLine(f)).join(''):''}
+  <footer><time>${shortTime(m.timestamp)}</time>${actions}</footer></article>`;
+}
