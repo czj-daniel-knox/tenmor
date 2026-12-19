@@ -14,7 +14,7 @@ function taskItem(t) {
  const time=t.started_at?`<span ${running?'data-timer="'+h(t.started_at)+'"':''}>${elapsed(t.started_at,t.ended_at)}</span>`:'';
  return `<button class="task-item ${h(t.status)}" ${act('task',t.id)}>
    <span class="task-who">${avatar(t.kind,18)}<b class="clip">${h(t.name)}</b><i></i>${time}${I('ChevronRight',13)}</span>
-   <strong>${h(t.title)}</strong><span class="task-step">${I(t.status==='running'?'LoaderCircle':t.status==='completed'?'Check':t.status==='failed'?'TriangleAlert':t.status==='attention'?'CircleHelp':'Clock',13,t.status==='running'?'spin':'')}
+   <strong>${t.number?'<small class="task-number">#'+h(t.number)+'</small> ':''}${h(t.title)}${t.integratedReview||t.canMergeReview&&t.status==='queued'?' <small class="task-number">含核验</small>':''}</strong><span class="task-step">${I(t.status==='running'?'LoaderCircle':t.status==='completed'?'Check':t.status==='failed'?'TriangleAlert':t.status==='attention'?'CircleHelp':'Clock',13,t.status==='running'?'spin':'')}
    <span class="clip">${h(t.step||label(t.status))}</span><small title="最近更新">${shortTime(t.updated_at)}</small></span></button>`;
 }
 export function activity(s) {
@@ -25,13 +25,13 @@ export function activity(s) {
  return `<div class="filter-tools"><button ${act('rounds')}>${I('History',14)}<span class="clip">${s.runFilter==='all'?'历史轮次':s.runFilter?'第 '+(s.runs.length-s.runs.indexOf(run))+' 轮':'当前轮次'}</span>${I('ChevronDown',12)}</button>
    <div class="grow"></div>${B('filter','ListFilter','筛选','',filtered?'selected':'',filtered?'已筛选':'筛选',14)}</div>
   ${run?.error?`<div class="notice">${h(run.error)}</div>`:''}
-  ${s.runFilter==='all'?'':usageNote(run?.accounting,false,run?.tasks)}
   ${run?.merged?'<p class="hint">已合并 '+run.merged+' 项重复派单</p>':''}
   ${groups.map(([title,states],i)=>{
     const list=tasks.filter(v=>states.includes(v.status));
     if(!list.length||(s.statusFilter!==''&&s.statusFilter!==String(i)))return '';
     return `<div class="task-group"><h4>${title}<span>${list.length}</span></h4>${list.map(taskItem).join('')}</div>`;
   }).join('')}
+  ${s.runFilter==='all'?'':usageNote(run?.accounting,false,run?.tasks)}
   ${!tasks.length||s.statusFilter!==''&&!tasks.some(t=>groups[+s.statusFilter]?.[1].includes(t.status))?empty('ListChecks',filtered?'没有符合筛选条件的活动':'还没有活动',filtered?'换一个成员或状态试试':'发送任务后，可在这里查看进度和补充要求。'):''}
   ${legacy?.active?`<section class="legacy"><h4>旧任务</h4>${h(legacy.task_title)}<p>${h(legacy.detail)}</p></section>`:''}
   <div class="watch-list">${watches.map(w=>row('watch-detail','ScanEye',w.codex_title,w.watch_id,'<small>'+h(label(w.last_codex_state))+'</small>')).join('')}
@@ -101,8 +101,9 @@ export function detail(s,t) {
  ${question(t.request,s)}
  <div class="detail-section"><details open data-key="instruction"><summary>任务内容</summary><div class="plain">${h(t.instruction)}</div>
   ${t.constraints?'<p><b>共同约束</b></p><div class="plain">'+h(t.constraints)+'</div>':''}
-  ${t.dependencies?.length?'<p class="hint">依赖 '+t.dependencies.map(h).join('、')+'</p>':''}
+  ${!t.handoff&&t.dependencies?.length?'<p class="hint">依赖 '+t.dependencies.map(h).join('、')+'</p>':''}
   ${t.sent?.length?'<p class="hint">收到的材料 · '+t.sent.map(f=>h(f.name)).join('、')+'</p>':''}</details></div>
+ ${handoffLinks(t)}
  ${items.length?`<div class="detail-section"><h4>执行活动 · ${items.length}</h4><div class="timeline">${items.map(e=>{
    const cls=e.status==='failed'||e.kind==='error'?'err':e.kind==='commandExecution'?'cmd':e.kind==='fileChange'?'edit':'';
    return `<div class="step ${cls}">${I(e.status==='running'?'Clock':e.kind==='error'?'TriangleAlert':e.kind==='commandExecution'?'Terminal':e.kind==='fileChange'?'Pencil':'Check',14)}
@@ -111,11 +112,25 @@ export function detail(s,t) {
  ${t.files.length?'<div class="detail-section"><h4>关联文件 · '+t.files.length+'</h4>'+t.files.map(f=>fileLine(f)).join('')+'</div>':''}
  ${t.diff?`<div class="detail-section"><details data-key="changes"><summary>任务 Diff</summary>${diffBlock(t.diff)}</details></div>`:''}
  ${t.error?'<div class="notice">'+h(t.error)+'</div>':''}
- ${t.result?'<div class="detail-section"><h4>成员回复</h4><div class="prose">'+prose(t.result)+'</div></div>':''}
- ${t.plan?.length?'<div class="detail-section"><h4>分工</h4>'+t.plan.map(v=>'<p>'+h(v.member)+' · '+h(v.title)+'</p>').join('')+'</div>':''}
+ ${t.invalidQuestion?'<div class="notice">补问未派发，请核对原任务及成员会话。'+(t.unresolvedQuestion?'<div class="plain">'+h(t.unresolvedQuestion)+'</div>':'')+'</div>':''}
+ ${t.clarification?'<div class="detail-section"><h4>主 Agent 补问</h4><div class="plain">'+h(t.clarification.title)+' · '+h(t.clarification.question)+'</div></div>':''}
+ ${t.result&&!t.clarification&&!t.invalidQuestion?'<div class="detail-section"><h4>成员回复</h4><div class="prose">'+prose(t.result)+'</div></div>':''}
+ ${t.plan?.length?'<div class="detail-section"><h4>分工与执行顺序</h4>'+t.plan.map(v=>v.id?handoffButton(v.review?'含核验':'执行',{...v,name:v.member}):'<p>'+h(v.member)+' · '+h(v.title)+'</p>').join('')+'</div>':''}
  ${t.verification?'<div class="detail-section"><details data-key="verify"><summary>主 Agent 核验</summary><div class="prose">'+prose(t.verification)+'</div></details></div>':''}
  ${t.followups?.length?'<div class="detail-section"><h4>补充要求</h4>'+t.followups.map(followItem).join('')+'</div>':''}
  ${t.usage?.totalTokens?'<p class="hint">'+Number(t.usage.totalTokens).toLocaleString()+' tokens</p>':''}</div>`;
+}
+function handoffButton(role,t){
+ return `<button class="handoff-task" ${act('task',t.id)}><span>${role}${t.number?' #'+h(t.number):''} · ${h(t.name)}${t.status?' · '+h(label(t.status)):''}</span>
+  <b class="clip">${h(t.title)}</b>${I('ChevronRight',14)}</button>`;
+}
+function handoffLinks(t){
+ const flow=t.handoff;
+ if(!flow)return '';
+ const links=[...flow.inputs.map(p=>handoffButton('依赖',p)),...flow.next.map(p=>handoffButton('后续',p)),
+   flow.source&&handoffButton('原任务',flow.source),...flow.questions.map(p=>handoffButton('补问',p)),
+   flow.review&&handoffButton('核验',flow.review)].filter(Boolean);
+ return links.length?'<div class="detail-section"><h4>任务交接</h4>'+links.join('')+'</div>':'';
 }
 export function detailBottom(s,t) {
  const active=['attention','running'].includes(t.status);

@@ -11,7 +11,7 @@ for(const name of ['plugin','desktop']) {
   const css=['base','chat','panels','mobile','reading'].map(k=>fs.readFileSync(path.join(shared,k+'.css'),'utf8')).join('\n');
   const pluginMode=name==='plugin';
   const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>榫合 Tenmor · Agent 协作室</title>${pluginMode?'<style>'+css+'</style>':'<link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/styles.css">'}</head>
+<title>榫合 | Tenmor · Agent 协作室</title>${pluginMode?'<style>'+css+'</style>':'<link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/styles.css">'}</head>
 <body><div id="app"></div>${pluginMode?'<script type="module">'+js.replaceAll('</script','<\\/script')+'</script>':'<script type="module" src="/app.js"></script>'}</body></html>`;
   if(pluginMode){fs.mkdirSync(path.join(plugin,'dist'),{recursive:true});fs.writeFileSync(path.join(plugin,'dist','chat.html'),html);}
   else{fs.mkdirSync(web,{recursive:true});for(const [key,data] of Object.entries({'app.js':js,'styles.css':css,'index.html':html}))fs.writeFileSync(path.join(web,key),data);}

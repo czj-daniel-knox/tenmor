@@ -94,7 +94,7 @@ const server = new McpServer({
 // 注册单文件 MCP App UI 资源（每次打开实时从磁盘读取，便于快速迭代）
 registerAppResource(
   server,
-  '榫合 Tenmor',
+  '榫合 | Tenmor',
   APP_URI,
   {
     description: '多 Agent 协作可视化聊天窗口',
@@ -110,7 +110,7 @@ registerAppResource(
     try {
       html = fs.readFileSync(cli.htmlPath, 'utf8');
     } catch {
-      html = `<!doctype html><html><body style="font-family:sans-serif;padding:16px"><h3>榫合 Tenmor UI 尚未构建</h3><p>缺少文件：${cli.htmlPath}</p></body></html>`;
+      html = `<!doctype html><html><body style="font-family:sans-serif;padding:16px"><h3>榫合 | Tenmor UI 尚未构建</h3><p>缺少文件：${cli.htmlPath}</p></body></html>`;
     }
     return {
       contents: [
@@ -129,7 +129,7 @@ registerAppTool(
   server,
   'collab_open_chat',
   {
-    title: '榫合 Tenmor',
+    title: '榫合 | Tenmor',
     description:
       '打开或刷新 多 Agent 协作聊天室面板，查看所有任务链、对话式工作摘要、共享状态卡和待承接派单。不消耗大模型额度。',
     inputSchema: {
@@ -142,8 +142,8 @@ registerAppTool(
       },
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'aux_pane', title: '榫合 Tenmor', hideFloatingComposer: true },
-          { type: 'global', title: '榫合 Tenmor' },
+          { type: 'aux_pane', title: '榫合 | Tenmor', hideFloatingComposer: true },
+          { type: 'global', title: '榫合 | Tenmor' },
         ],
       },
     },
@@ -154,8 +154,8 @@ registerAppTool(
     });
     const active = snapshot.active_thread;
     const summaryText = active
-      ? `已打开榫合 Tenmor（Agent 协作室）。当前任务链：${active.title}（ID: ${active.thread_id}，主控: ${active.lead}，状态: ${active.status}，共 ${snapshot.messages.length} 条记录）。`
-      : '已打开榫合 Tenmor（Agent 协作室）。当前暂无历史协作任务链。';
+      ? `已打开榫合 | Tenmor（Agent 协作室）。当前任务链：${active.title}（ID: ${active.thread_id}，主控: ${active.lead}，状态: ${active.status}，共 ${snapshot.messages.length} 条记录）。`
+      : '已打开榫合 | Tenmor（Agent 协作室）。当前暂无历史协作任务链。';
     return {
       content: [{ type: 'text', text: summaryText }],
       structuredContent: snapshot,
@@ -466,14 +466,14 @@ server.registerTool(
   },
 );
 
-// 4. 自由协商模式：严格限 1 轮结构化分工握手（支持与 Codex 单轮快速协商，严禁多轮开会）
+// 4. 单次邀请 Codex 提供分工建议，用户变更需求或成员反馈受阻后可以重新协商。
 registerAppTool(
   server,
   'collab_negotiate',
   {
-    title: '自由模式单轮协商分工',
+    title: '协商任务分工',
     description:
-      '在自由分工模式下，向 Codex 发起严格限 1 轮的极简结构化分工握手（发任务卡与双方所选模型，由 Codex 1 次给出主从与分工建议）。同一任务链硬限制最多协商 1 轮，防止多轮开会烧额度。',
+      '请 Codex 只读分析任务依赖、成员能力、分工和验收依据。需求或证据有变化时可再次协商。已有分工只作参考。',
     inputSchema: {
       thread_id: z.string().optional().describe('任务链 ID（省略则新建）'),
       title: z.string().describe('任务标题'),
@@ -481,7 +481,7 @@ registerAppTool(
       task_brief: z.string().describe('极简任务卡：目标、核心约束、项目结构概要'),
       antigravity_model: z.string().optional().describe('当前 Antigravity 所用模型名（用于让双方结合能力协商）'),
       codex_model: z.string().optional().describe('可选：指定 Codex 模型（留空则走 Codex 默认模型）'),
-      codex_reasoning: z.enum(['low', 'medium', 'high', 'xhigh']).optional().describe('协商阶段建议用 low 或 medium 省额度'),
+      codex_reasoning: z.enum(['low', 'medium', 'high', 'xhigh']).optional().describe('可选推理强度，未指定时由 Codex 决定'),
       dry_run: z.boolean().optional().describe('仅校验与记录，不实际发起 Codex 模型调用'),
     },
     _meta: {
@@ -490,17 +490,8 @@ registerAppTool(
   },
   async (args) => {
     const existing = args.thread_id ? store.getThread(args.thread_id) : null;
-    if (existing && existing.negotiation_rounds >= 1) {
-      const snap = store.getDashboardSnapshot(existing.thread_id);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `已拦截：任务链 ${existing.thread_id} 已完成 1 轮分工协商（硬上限 1 轮，禁止反复开会烧额度）。请直接按既定分工执行，或由用户手动指定新分工。`,
-          },
-        ],
-        structuredContent: snap,
-      };
+    if (existing?.status==='negotiating') {
+      return {isError:true,content:[{type:'text',text:'该任务正在协商，请等待本次结果。'}]};
     }
 
     const thread = store.upsertThread({
@@ -511,7 +502,7 @@ registerAppTool(
       status: 'negotiating',
       antigravity_model: args.antigravity_model || '默认模型',
       codex_model: args.codex_model || '默认模型',
-      codex_reasoning: args.codex_reasoning || 'medium',
+      codex_reasoning: args.codex_reasoning || '默认',
     });
 
     store.updateContext(thread.thread_id, { goal: args.task_brief });
@@ -520,13 +511,13 @@ registerAppTool(
       role: 'lead',
       kind: 'negotiate',
       model: thread.antigravity_model,
-      title: '发起单轮分工协商',
+      title: '发起分工协商',
       summary: args.task_brief,
       status: 'ok',
     });
 
     const negotiationPrompt = [
-      '只读评估是否需要分工。可指出约束冲突、疑问和验证依据，不执行任务。',
+      '只读建议如何分工，指出任务依赖、交接产物、约束冲突和验证依据。不执行任务。',
       `Antigravity (${thread.antigravity_model}) · Codex (${thread.codex_model})`,
       args.title===args.task_brief?'':args.title,
       args.task_brief,
@@ -536,7 +527,7 @@ registerAppTool(
       prompt: negotiationPrompt,
       cwd: args.workspace,
       model: args.codex_model || '',
-      reasoningEffort: args.codex_reasoning || 'medium',
+      reasoningEffort: args.codex_reasoning || '',
       sandbox: 'read-only',
       approveForMe: false,
       ephemeral: true,
@@ -554,9 +545,9 @@ registerAppTool(
       role: 'worker',
       kind: 'negotiate',
       model: thread.codex_model,
-      reasoning_effort: args.codex_reasoning || 'medium',
+      reasoning_effort: args.codex_reasoning || '默认',
       duration_ms: res.durationMs,
-      title: res.ok ? 'Codex 分工建议（协商定盘）' : '协商阶段遇阻',
+      title: res.ok ? 'Codex 分工建议' : '协商阶段遇阻',
       summary: res.ok ? res.summary : res.error,
       status: res.ok ? 'ok' : 'error',
     });
@@ -576,14 +567,14 @@ registerAppTool(
   },
 );
 
-// 5. Antigravity 向 Codex 派单（支持新建/关联复用 session_id、指定模型与推理强度、可选 worktree、返工熔断）
+// 5. Antigravity 向 Codex 派单（支持新建/关联复用 session_id、指定模型与推理强度、可选 worktree、跟踪返工）
 registerAppTool(
   server,
   'collab_dispatch_codex',
   {
     title: '派单给 Codex 执行/返工',
     description:
-      '将结构化编码、修 Bug 或调研任务派发给本机 Codex（走当前登录 ChatGPT 订阅额度）。默认复关联任务链的同一 session_id，自动记录对话式摘要到协作室，并严格限制最多返工 2 轮。',
+      '将编码、修复或调研任务派发给本机 Codex。默认复用关联任务的会话并同步摘要，返工时说明未通过的验收项及新证据。',
     inputSchema: {
       thread_id: z.string().optional().describe('协作任务链 ID；关联任务传同一 thread_id 自动复用 Codex 会话上下文'),
       title: z.string().optional().describe('本轮子任务标题（显示在聊天室气泡顶部）'),
@@ -594,7 +585,7 @@ registerAppTool(
       acceptance: z.string().optional().describe('验收标准与 Codex 交卷前需自跑的验证命令'),
       reuse_session: z.boolean().optional().describe('默认 true：若该任务链已有 codex_session_id 则自动 resume 复用'),
       force_new_session: z.boolean().optional().describe('为 true 时强制开启全新 Codex 会话（无关新主题或上下文过长止损）'),
-      is_rework: z.boolean().optional().describe('是否为验收不通过后的打回返工（硬上限 2 轮）'),
+      is_rework: z.boolean().optional().describe('是否为验收后根据具体问题发起的返工'),
       model: z.string().optional().describe('可选：指定 Codex 模型（留空则走 ~/.codex/config.toml 默认模型）'),
       reasoning_effort: z.enum(['low', 'medium', 'high', 'xhigh']).optional().describe('可选：指定推理深度'),
       sandbox: z.enum(['workspace-write', 'read-only']).optional().describe('沿用会话权限。可选 read-only 进一步限制写入。'),
@@ -620,25 +611,8 @@ registerAppTool(
        (resume && (isolated !== !!prior?.isolated || isolated && prior?.driver!=='cli'))){
       return {isError:true,content:[{type:'text',text:'无法在原上下文中保证所选权限，请从协作室选择匹配的成员或新建独立会话。'}]};
     }
-    if (args.is_rework && existing && (existing.rework_rounds || 0) >= 2) {
-      store.upsertThread({ thread_id: existing.thread_id, status: 'blocked' });
-      store.appendMessage(existing.thread_id, {
-        sender: 'system',
-        role: 'system',
-        kind: 'blocked',
-        title: '触发返工熔断（上限 2 轮）',
-        summary: '该任务已连续返工 2 轮仍未通过验收。按反浪费红线已自动暂停，请向用户汇报当前卡点由用户拍板。',
-        status: 'warning',
-      });
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `已触发返工熔断：任务链 ${existing.thread_id} 已达最大返工 2 轮上限。请停止自动重试，将当前差异与报错汇报给用户。`,
-          },
-        ],
-        structuredContent: store.getDashboardSnapshot(existing.thread_id),
-      };
+    if (args.is_rework && existing?.status==='running') {
+      return {isError:true,content:[{type:'text',text:'原任务仍在执行，请先在活动中补充要求。'}]};
     }
 
     const thread = store.upsertThread({
@@ -649,7 +623,7 @@ registerAppTool(
       antigravity_model: args.antigravity_model || existing?.antigravity_model || '默认模型',
       codex_model: args.model || existing?.codex_model || '默认模型',
       codex_reasoning: args.reasoning_effort || existing?.codex_reasoning || '默认',
-      rework_rounds: args.is_rework ? (existing?.rework_rounds || 0) + 1 : existing?.rework_rounds || 0,
+      rework_rounds: (existing?.rework_rounds || 0) + (args.is_rework && !args.dry_run ? 1 : 0),
     });
 
     const ctx = store.getContext(thread.thread_id);
@@ -1263,9 +1237,9 @@ registerAppTool(
 server.registerTool(
   'collab_open_studio',
   {
-    title: '唤起独立榫合 Tenmor 桌面窗口',
+    title: '唤起独立榫合 | Tenmor 桌面窗口',
     description:
-      '打开独立的「榫合 Tenmor · Agent 协作室」三栏桌面窗口（左栏会话管理、中栏群聊与全能输入框、右栏任务状态与 Diff），支持从 Antigravity 与 Codex 两侧一键唤起或聚焦指定协作会话。不消耗大模型额度。',
+      '打开独立的「榫合 | Tenmor · Agent 协作室」三栏桌面窗口（左栏会话管理、中栏群聊与全能输入框、右栏任务状态与 Diff），支持从 Antigravity 与 Codex 两侧一键唤起或聚焦指定协作会话。不消耗大模型额度。',
     inputSchema: {
       thread_id: z.string().optional().describe('可选：直接定位到指定的协作会话 ID'),
       dry_run: z.boolean().optional().describe('仅校验端口与启动参数，不实际弹窗'),
@@ -1278,7 +1252,7 @@ server.registerTool(
       dryRun: Boolean(args.dry_run),
     });
     return {
-      content: [{ type: 'text', text: res.note || (res.ok ? '已唤起榫合 Tenmor' : '唤起失败') }],
+      content: [{ type: 'text', text: res.note || (res.ok ? '已唤起榫合 | Tenmor' : '唤起失败') }],
       structuredContent: res,
     };
   },

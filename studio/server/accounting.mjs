@@ -1,11 +1,10 @@
 import {createHash} from 'node:crypto';
-import {tokenComparison} from '../../shared/policy.mjs';
 export const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function comparable(x){
  const {member,run,t,data,attachments}=x;
  return digest([t.workspace,member.connection_id,member.id,member.model,member.effort,run.permission,data.body,attachments.map(a=>[a.name,a.hash])]);
 }
-export function baseline(r,past){
+function baseline(r,past){
  if(r.from_task||r.retry_of||r.changed||!r.key)return;
  return past.find(p=>p.id!==r.id&&p.accounting?.referenceKey===r.key&&p.accounting.solo&&p.accounting.totalTokens>0
     &&(p.accounting.finishedContext||'')===(r.initialContext||''))?.accounting.totalTokens;
@@ -27,7 +26,7 @@ export function account(x,past){
    stats.referenceKey=r.key;
    if(solo&&x.member?.session_id)stats.finishedContext=digest(x.member.session_id);
    const match=baseline(r,past);
-   if(!solo&&match)Object.assign(stats,tokenComparison(stats.totalTokens,match));
+   if(!solo&&match)stats.baseline=match;
  }
  return stats;
 }

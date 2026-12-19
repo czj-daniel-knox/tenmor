@@ -57,6 +57,8 @@ try{
  await page.locator('#caption .warn').waitFor();
  await click(page,'permission');await page.locator('[data-a=set-permission][data-v=workspace-write]').click();
  await click(page,'strategy');
+ await page.locator('[data-a=set-strategy][data-v=auto]').filter({hasText:'智能协作'}).waitFor();
+ await screen(page,'strategy-options');
  await page.locator('[data-a=set-strategy][data-v=solo]').click();
  await page.waitForFunction(()=>document.querySelector('.strategy').textContent.includes('仅主'));
  await page.setViewportSize({width:360,height:800});await page.waitForTimeout(280);
