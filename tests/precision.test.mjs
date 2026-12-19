@@ -468,12 +468,33 @@ test('双人无依赖分工自动后置主控任务并合并终审，省去独�
  assert.equal(run.status,'completed');
  assert.equal(run.accounting.integratedReview,true);
  assert.deepEqual(calls.map(c=>c.phase),['plan','work','work']);
+ assert.match(calls[0].text,/实作也列入 tasks.*无需另派纯汇总任务.*独立复核可单列/);
  assert.equal(calls[1].who,b.id);
  assert.equal(calls[2].who,a.id);
  assert.equal(calls[1].text,'完成模块 B');
  assert.match(calls[2].text,/模块 B 已通过测试/);
  assert.match(calls[2].text,/核验下列成员产物/);
  assert.equal(run.tasks[1].verification_id,run.tasks[2].id);
+});
+test('收尾实作依赖的证据只发送一份，保留编号、文件、分歧及 ACP 恢复时的用户原文',async()=>{
+ const evidence='独特样本明细'.repeat(360);
+ let restored;
+ const {send,calls}=make((ctx,{a,b})=>{
+  if(ctx.phase==='plan')return plan([{member_id:b.id,instruction:'整理样本'},{member_id:a.id,instruction:'据样本改进流程',depends_on:[1]}]);
+  if(ctx.member.id===b.id){
+   ctx.event({kind:'tool',title:'第 3 个样本失败',status:'failed'});
+   return {text:evidence,files:['samples.txt']};
+  }
+  if(ctx.phase==='work')restored=ctx.recoverText();
+ });
+ const run=await send('按原始需求迭代');
+ assert.equal(run.status,'completed');assert.equal(run.accounting.integratedReview,true);
+ assert.deepEqual(calls.map(c=>c.phase),['plan','work','work']);
+ for(const prompt of [calls[2].text,restored]){
+  assert.equal(prompt.split(evidence).length,2);
+  assert.match(prompt,/本项依赖下方回报 #1/);assert.match(prompt,/第 3 个样本失败/);assert.match(prompt,/samples\.txt/);
+ }
+ assert.match(restored,/按原始需求迭代/);
 });
 test('主控任务被其他成员依赖时不重排，保留原拓扑顺序与独立 verify',async()=>{
  const {send,calls,a,b}=make((ctx,{a,b})=>{

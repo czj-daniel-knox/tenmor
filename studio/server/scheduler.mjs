@@ -396,12 +396,12 @@ export class Scheduler extends Journal {
       if(task.status==='cancelled')continue;
       const who=members.find(p=>p.id===task.member_id);
       const session=who.kind!=='api'&&['codex','pi','acp'].includes(who.driver)?who.session_id:'';
-      const context=contextFor(task,work,run,session);
+      const isMergedLead=canMergeLead&&idx===work.length-1&&plan.session_id===member.session_id&&!x.cancel;
+      const context=contextFor(task,work,run,session,{review:isMergedLead});
       if(context.blocked){
         task.status='blocked';task.error=task.step=context.blocked;task.ended_at=now();this.save(run,task);continue;
       }
       const selected=who.kind==='api'?x.attachments:task.attachmentIndices.map(n=>x.attachments[n-1]);
-      const isMergedLead=canMergeLead&&idx===work.length-1&&plan.session_id===member.session_id&&!x.cancel;
       let finish='';
       let priorWork=[];
       if(isMergedLead){
@@ -412,7 +412,8 @@ export class Scheduler extends Journal {
         finish=integratedReviewSuffix(run,priorWork,x.additions,{allowClarify:canAskPrior});
         task.integratedReview=true;
       }
-      const fallback=session&&who.driver==='acp'?()=>contextFor(task,work,run).text+finish:undefined;
+      const fallback=session&&who.driver==='acp'?()=>(isMergedLead?'用户原文\n'+run.text+'\n\n':'')+
+        contextFor(task,work,run,undefined,{review:isMergedLead}).text+finish:undefined;
       await this.perform(x,task,who,context.text+finish,selected,fallback);
     }
     if(x.cancel)return;
