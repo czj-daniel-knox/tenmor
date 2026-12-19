@@ -13,12 +13,17 @@
 #history,#bottom{width:calc(100% - 64px);max-width:800px;margin-inline:auto}
 #history{padding:28px 0 34px}
 #bottom{position:relative;padding-top:8px;margin-bottom:12px;flex:none}
-.blank #bottom{margin-block:auto;max-width:708px;translate:0 -5vh}
+.blank #bottom{margin-block:auto;max-width:708px;translate:0 -2.5vh}
 .blank #feed,.greeting{display:none}
-.blank .greeting{display:flex;gap:13px;align-items:center;flex-direction:column;margin:0 0 25px}
-.greeting-brand{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center}
-.greeting-sub{font-size:13px;color:var(--muted);letter-spacing:.01em}
-.greeting .workspace-name{max-width:85%;padding:4px 9px;margin-top:-7px;font-size:13.5px}
+.blank .greeting{display:flex;gap:10px;align-items:center;flex-direction:column;margin:0 0 18px}
+.greeting .brand{flex:none;object-fit:contain;filter:drop-shadow(0 12px 26px rgba(99,102,241,.18))}
+.greeting-brand{display:flex;flex-direction:column;align-items:center;text-align:center;width:100%}
+.greeting-lockup{width:min(480px,94%);height:auto;display:block;color:var(--muted)}
+#composer-meta{display:flex;align-items:center;gap:6px;padding:0 6px 6px;min-height:28px}
+.workspace-pill{display:inline-flex;align-items:center;gap:6px;max-width:min(100%,340px);padding:4px 9px;border-radius:8px;font-size:13px;font-weight:500;color:var(--muted);transition:background .15s,color .15s}
+.workspace-pill:hover{background:var(--hover);color:var(--ink)}
+.workspace-pill .ico:first-child{flex:none;opacity:.85}
+.workspace-pill .ico:last-child{flex:none;opacity:.65}
 .message{margin-bottom:25px;position:relative;overflow-wrap:anywhere;font-size:15px;line-height:1.75;animation:enter .18s ease-out}
 .message.continued{margin-top:-9px}
 .message>header{display:flex;align-items:center;font-size:13.5px;gap:8px;margin-bottom:8px;min-height:22px}

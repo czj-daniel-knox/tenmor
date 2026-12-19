@@ -11,6 +11,7 @@ export const DEFAULT_STUDIO_CONFIG={
 };
 const local = c=>c.kind!=='api' && !c.disabled;
 const key=name=>name.normalize('NFKC').toLowerCase();
+export const sameWorkspacePath=(a,b)=>!!a&&!!b&&path.resolve(a).replace(/[\\/]+$/,'').toLowerCase()===path.resolve(b).replace(/[\\/]+$/,'').toLowerCase();
 const defaultLevel=option=>option?.levels?.length?(option.defaultLevel&&option.levels.includes(option.defaultLevel)?option.defaultLevel:option.levels[0]):'';
 export function selection(c, model, effort) {
   if(!model) {check(!effort,'请先选择模型');return {model:'',effort:''};}
@@ -67,7 +68,7 @@ export class StudioStore extends CollabStore {
     fs.mkdirSync(this.defaultWorkspace,{recursive:true});
   }
   getStudioConfig() {
-    return {...DEFAULT_STUDIO_CONFIG,default_workspace:this.defaultWorkspace,...read(this.configFile,{}),auto_open_codex:false};
+    return {...DEFAULT_STUDIO_CONFIG,default_workspace:this.defaultWorkspace,...read(this.configFile,{}),app_workspace:this.defaultWorkspace,auto_open_codex:false};
   }
   updateStudioConfig(patch={}) {
     return locked(this.configFile,()=>{
@@ -84,6 +85,7 @@ export class StudioStore extends CollabStore {
     });
   }
   rememberWorkspace(dir) {
+    if(!dir||sameWorkspacePath(dir,this.defaultWorkspace)) return;
     const recent=this.getStudioConfig().recent_workspaces;
     this.updateStudioConfig({recent_workspaces:[dir,...recent.filter(w=>w.toLowerCase()!==dir.toLowerCase())]});
   }
@@ -101,12 +103,15 @@ export class StudioStore extends CollabStore {
     });
   }
   createConversation(input,catalog) {
-    const cfg=this.getStudioConfig(), workspace=directory(input.workspace||cfg.default_workspace);
-    const t={title:String(input.title||'新会话').trim().slice(0,100),workspace,thread_id:uid('room'),status:'idle',
+    const cfg=this.getStudioConfig();
+    const forceUnassigned=input.unassigned===true||input.workspace===null||input.workspace==='';
+    const workspace=forceUnassigned?directory(this.defaultWorkspace):directory(input.workspace||cfg.default_workspace);
+    const unassigned=forceUnassigned?true:(typeof input.unassigned==='boolean'?input.unassigned:sameWorkspacePath(workspace,this.defaultWorkspace));
+    const t={title:String(input.title||'新会话').trim().slice(0,100),workspace,unassigned,thread_id:uid('room'),status:'idle',
       created_at:now(),updated_at:now(),archived:false,pinned:false};
     initialise(t,catalog,cfg,false);
     locked(this.threadsFile,()=>this._writeThreadsMap({...this._readThreadsMap(),[t.thread_id]:t}));
-    this.rememberWorkspace(workspace);
+    if(!unassigned) this.rememberWorkspace(workspace);
     return t;
   }
   change(id,fn,touch=true) {
@@ -120,12 +125,24 @@ export class StudioStore extends CollabStore {
     });
   }
   patch(id,input) {
-    return this.change(id,t=>{
+    let remember='';
+    const updated=this.change(id,t=>{
       if(strategies.some(([key])=>key===input.strategy))t.strategy=input.strategy;
       if(input.title?.trim()) t.title=input.title.trim().slice(0,100);
       if(['read-only','workspace-write','worktree'].includes(input.permission_mode)) t.permission_mode=input.permission_mode;
+      if(input.unassigned===true||input.workspace===null||input.workspace==='') {
+        t.workspace=directory(this.defaultWorkspace);
+        t.unassigned=true;
+      } else if(typeof input.workspace==='string'&&input.workspace.trim()) {
+        const nextDir=directory(input.workspace);
+        t.workspace=nextDir;
+        t.unassigned=sameWorkspacePath(nextDir,this.defaultWorkspace);
+        if(!t.unassigned) remember=nextDir;
+      }
       for(const k of ['archived','pinned']) if(typeof input[k]==='boolean') t[k]=input[k];
     });
+    if(remember) this.rememberWorkspace(remember);
+    return updated;
   }
   member(id,op,catalog,busy=false) {
     return this.change(id,t=>{

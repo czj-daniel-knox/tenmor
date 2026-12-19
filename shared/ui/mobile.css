@@ -57,7 +57,8 @@
 .compact-mode #header{height:48px;border-bottom:1px solid var(--line)}
 .compact-mode .nav-row .tiny{opacity:1}
 .compact-mode .message{font-size:14px;line-height:1.75}
-.compact-mode .greeting h1{font-size:20px}
+.compact-mode .greeting .brand{width:96px;height:96px}
+.compact-mode .greeting-lockup{width:min(330px,94%)}
 .compact-mode #history{padding-top:19px}
 .compact-mode .task-group{margin-inline:9px}
 .compact-mode #bottom{margin-bottom:4px}
@@ -92,14 +93,13 @@
  .new kbd,.quick kbd{display:none}
  #header .head-tools .icon-btn{width:27px}
  .compact-mode #header{height:43px}
- .compact-mode .greeting h1{font-size:19px}
- .compact-mode .greeting-sub{font-size:12px}
+ .compact-mode .greeting .brand{width:76px;height:76px}
+ .compact-mode .greeting-lockup{width:min(280px,94%)}
  .compact-mode #history,.compact-mode #bottom{width:calc(100% - 22px)}
  .compact-mode #composer{font-size:14px;min-height:48px}
  .panel-head{gap:0}
  .panel-head button{padding-inline:7px}
  .task-item{padding:9px}
- .compact-mode .greeting .brand{width:32px;height:32px}
 }
 @media(max-height:530px){
  .blank .greeting{margin-bottom:12px}

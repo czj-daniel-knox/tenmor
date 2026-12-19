@@ -1,5 +1,5 @@
 import {modeControl,strategyButton} from './controls.js';
-import {$,$$,act,B,I,row,h,base,when,shortTime,logo,avatar,prose,label,modelName,modelFull,ring,elapsed,effortLabel,effectiveEffort} from './kit.js';
+import {$,$$,act,B,I,row,h,base,when,shortTime,logo,navWordmark,isUnassigned,workspaceLabel,avatar,prose,label,modelName,modelFull,ring,elapsed,effortLabel,effectiveEffort} from './kit.js';
 
 export function nav(s) {
  const threads=s.threads.filter(t=>!t.archived);
@@ -9,19 +9,21 @@ export function nav(s) {
  const item=t=>`<div class="nav-row ${t.thread_id===s.id?'chosen':''}"><button ${act('room',t.thread_id)} class="conversation" title="${h(t.title)}">
   ${s.attention.has(t.thread_id)?I('CircleHelp',14,'warn'):t.status==='running'?I('LoaderCircle',13,'spin'):''}<span class="clip">${h(t.title)}</span>
  </button>${B('thread-menu','Ellipsis','会话操作',t.thread_id,'tiny')}</div>`;
+ const unassigned=[];
  const projects=new Map();
  for(const t of threads) if(!t.pinned) {
+   if(isUnassigned(s,t)) {unassigned.push(t);continue;}
    const path=t.workspace||s.config.default_workspace;
    if(!projects.has(path))projects.set(path,[]);
    projects.get(path).push(t);
  }
- const group=(key,name,list,icon,allow=false)=>{
+ const group=(key,name,list,icon,allow=false,addAction='create',addTitle='在此项目中新建会话')=>{
    const closed=s.closed.has(key);
-   return `<section><div class="group-head"><button ${act('group',key)} title="${h(key)}" aria-expanded="${!closed}">${I(closed?'ChevronRight':'ChevronDown',12)}${I(icon,15)}<span class="clip">${h(name)}</span></button>${allow?B('create','Plus','在此项目中新建会话',key,'tiny'):''}</div>
+   return `<section><div class="group-head"><button ${act('group',key)} title="${h(key)}" aria-expanded="${!closed}">${I(closed?'ChevronRight':'ChevronDown',12)}${I(icon,15)}<span class="clip">${h(name)}</span></button>${allow?B(addAction,'Plus',addTitle,addAction==='create'?key:'','tiny'):''}</div>
    ${closed?'':list.map(item).join('')}</section>`;
  };
  const count=n=>n?'<small class="number">'+n+'</small>':'';
- return `<header class="brand-head">${logo(26)}<div class="brand-copy"><strong>榫合 Tenmor</strong><span class="brand-sub">Agent 协作室<br>Where Agents Work Together</span></div>${B('nav','PanelLeft','收起导航')}</header>
+ return `<header class="brand-head">${logo(54)}<div class="brand-copy">${navWordmark}<span class="brand-sub">Agent 协作室<br>Where Agents Work Together</span></div>${B('nav','PanelLeft','收起导航')}</header>
   <div class="quick">
    ${row('new','SquarePen','新建会话','', '<kbd>Ctrl N</kbd>','new')}
    ${row('search','Search','搜索','', '<kbd>Ctrl K</kbd>')}
@@ -30,9 +32,10 @@ export function nav(s) {
   </div>
   <div class="scroll nav-list">
    ${pinned.length?group('置顶','置顶',pinned,'Pin'):''}
+   ${unassigned.length?group('无项目归属','无项目归属',unassigned,'Inbox',true,'create-unassigned','新建无项目归属会话'):''}
    <div class="group-label">项目<span class="grow"></span>${B('new','FolderPlus','选择工作项目','','tiny')}</div>
    ${[...projects].map(([key,list])=>group(key,base(key),list,'Folder',true)).join('')}
-   ${!projects.size?'<div class="hint nav-tip">新会话会按项目显示在这里</div>':''}
+   ${!projects.size&&!unassigned.length?'<div class="hint nav-tip">新会话会按项目显示在这里</div>':''}
   </div>
   <div class="nav-bottom">${row('settings','Settings','设置','',`<span class="muted status"><i class="led ${s.online?'':'off'}"></i>${s.online?'已连接':'重连中'}</span>`)}</div>`;
 }
@@ -40,7 +43,7 @@ export function header(s) {
  const t=s.thread, count=s.tasks().filter(t=>t.status==='attention').length;
  const people=`<button class="people" ${act('members')} title="本次会话成员" aria-label="本次会话成员">${s.members.slice(0,4).map(p=>avatar(p.kind,24)).join('')}<span class="avatar more">${s.members.length>4?'+'+(s.members.length-4):I('Plus',14)}</span></button>`;
  return `<div class="crumbs">${s.plugin?B('nav','Menu','切换会话'):s.navOpen&&!s.small?'':B('nav','PanelLeft','打开导航')}
-   <button class="crumb-project" ${act('new')} title="${h(t?.workspace)}">${h(base(t?.workspace||s.config.default_workspace))}</button><span class="slash">/</span>
+   <button class="crumb-project" ${act('workspace-menu')} title="${h(isUnassigned(s,t)?'无项目归属 · 默认工作区：'+(t?.workspace||s.config.app_workspace||s.config.default_workspace):t?.workspace)}">${h(workspaceLabel(s,t))}</button><span class="slash">/</span>
    <button class="thread-title" ${act(s.plugin?'nav':'thread-menu',s.id)}><span class="clip">${h(t?.title||'新会话')}</span>${I('ChevronDown',13)}</button></div>
   <div class="head-tools">${s.plugin?'':people}${B('outline','History','会话目录','','outline-open','',17)}${B('activity','ListChecks','活动','','head-tab '+(s.panel==='activity'?'selected':''),s.plugin?'':'活动',17)}
   ${count?`<span class="badge">${count}</span>`:''}

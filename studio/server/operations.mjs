@@ -17,8 +17,8 @@ const showConnections=(reg,client)=>reg.list().map(c=>{
 });
 function showThread(thread) {
   if(!thread) return null;
-  const {thread_id,title,workspace,participants,lead_id,pending_lead_id,pinned,archived,status,strategy,permission_mode,created_at,updated_at,live_run,codex_session_id,bookmarks=[]}=thread;
-  return {thread_id,title,workspace,participants,lead_id,pending_lead_id,pinned,archived,status,strategy,permission_mode,created_at,updated_at,live_run,codex_session_id,bookmarks};
+  const {thread_id,title,workspace,unassigned=false,participants,lead_id,pending_lead_id,pinned,archived,status,strategy,permission_mode,created_at,updated_at,live_run,codex_session_id,bookmarks=[]}=thread;
+  return {thread_id,title,workspace,unassigned:!!unassigned,participants,lead_id,pending_lead_id,pinned,archived,status,strategy,permission_mode,created_at,updated_at,live_run,codex_session_id,bookmarks};
 }
 export function operations({store,events,registry,scheduler:s,materials,watcher}) {
   let cachedUsage=null,usageLoading;
@@ -75,12 +75,13 @@ export function operations({store,events,registry,scheduler:s,materials,watcher}
       }
       case 'messages':return store.getMessages(thread().thread_id,{limit:Math.min(Math.max(Number(b.limit)||600,100),10000)});
       case 'create':{
-        const next=store.createConversation({title:b.title,workspace:b.workspace},registry.list());
+        const next=store.createConversation({title:b.title,workspace:b.workspace,unassigned:b.unassigned},registry.list());
         store.updateStudioConfig({last_thread:next.thread_id});
         return broadcast(next.thread_id,next);
       }
       case 'patch':{
         check(!b.archived||!s.busy(id),'请先停止本次协作再归档');
+        if(b.workspace!==undefined||b.unassigned!==undefined) check(!s.busy(id),'协作执行中无法切换项目归属');
         return broadcast(id,store.patch(thread().thread_id,b));
       }
       case 'members':{

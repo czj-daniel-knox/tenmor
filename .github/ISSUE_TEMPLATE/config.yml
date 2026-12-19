@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 社区讨论与使用问答（Discussions）
+    url: https://github.com/czj-daniel-knox/tenmor/discussions
+    about: 关于安装配置、多 Agent 分工技巧、模型搭配等非 Bug 类问题，欢迎前往 Discussions 交流。
