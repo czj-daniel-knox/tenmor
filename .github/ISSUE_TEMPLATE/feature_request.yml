@@ -1,0 +1,24 @@
+name: 功能建议 / Feature Request
+description: 提出新功能想法、体验优化或新 Agent 引擎适配需求
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 你希望解决什么问题？目前的操作哪里不够顺手？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述你理想中的交互方式、功能形态或配置项。
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 如有参考产品、截图或设计草图可附在此处。

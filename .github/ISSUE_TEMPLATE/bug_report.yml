@@ -1,0 +1,47 @@
+name: Bug 反馈 / Bug Report
+description: 反馈安装、运行、协作调度或桌面端界面中的异常问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: 感谢反馈！请尽量提供复现步骤与环境信息，方便快速定位问题。
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 简明描述你遇到了什么问题，以及预期应该发生什么。
+      placeholder: 例如：点击启动桌面端后窗口白屏 / 双 Agent 派单时报错……
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开榫合 Tenmor
+        2. 选择某模型 / 执行某操作
+        3. 出现报错或异常
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tenmor 版本
+      description: 可在 Release 页面或桌面端“关于”中查看
+      placeholder: 例如：v2.1.0 或源码 main 分支
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      placeholder: 例如：Windows 11 23H2 / Node.js v22.x / .NET 8 Desktop Runtime
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错日志或截图（可选）
+      description: 请先去除任何 API Key、Token 或个人隐私路径后再粘贴。
+      render: shell
