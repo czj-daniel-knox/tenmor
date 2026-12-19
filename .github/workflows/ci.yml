@@ -20,6 +20,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: plugin/package-lock.json
 
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
       - name: Install plugin dependencies
         run: npm --prefix plugin ci
 
@@ -28,3 +33,7 @@ jobs:
 
       - name: Run unit tests
         run: npm test
+
+      - name: Build Windows desktop app
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File app/Build.ps1 -SkipNodeTxt

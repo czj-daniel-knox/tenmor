@@ -7,6 +7,9 @@ let server={};
 try{server=await import('../studio/server/service.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND') throw e;}
 export async function start(t) {
   const dir=fs.mkdtempSync(path.resolve(import.meta.dirname,'../temp/http-'));
+  fs.writeFileSync(path.join(dir,'connections.json'),JSON.stringify(['antigravity','codex','pi'].map((kind,i)=>({
+    id:kind,kind,name:['Antigravity','Codex','Pi'][i],builtin:true,status:'ready',defaultModel:'mock-model',models:[{id:'mock-model',name:'Mock',levels:['low','high']}],
+  }))));
   const service=await server.listen({port:0,dataDir:dir,background:false,execute:async ctx=>{ctx.event({kind:'step',title:'验证'});return {text:'已收到'};}});
   t.after(()=>service.close());
   const {url,token}=service;

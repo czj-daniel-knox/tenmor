@@ -78,9 +78,18 @@ tenmor/
 ### 环境要求
 
 - **Node.js >= 20**（推荐 Node.js 22+）
-- *可选*：**.NET 8 SDK + WebView2 Runtime**（仅在需要编译 Windows 独立桌面端 `AgentCollab.exe` 时需要）
+- *可选*：**.NET 8 Windows Desktop Runtime**（运行 Windows 预编译桌面端 `AgentCollab.exe` 时需要）
+- *可选*：**.NET 8 SDK**（仅在从源码自行编译 `AgentCollab.exe` 时需要）
 
-### 1. 克隆并构建前端（全平台）
+### 方式一：Windows 一键安装（推荐，免编译）
+
+1. 前往 [Releases](https://github.com/czj-daniel-knox/tenmor/releases) 下载 **`Tenmor-v2.1.0-win-x64.zip`**（可用同页 `SHA256SUMS.txt` 校验）；
+2. 解压到本地目录，双击运行 **`Install.cmd`**（自动检测 Node.js 20+ 与 .NET 8 Desktop Runtime，支持 `winget` 一键补齐，默认安装到 `%LOCALAPPDATA%\Tenmor` 并创建桌面/开始菜单快捷方式，覆盖升级会保留已有 `data/` 数据）；
+3. 也可解压后直接双击 `AgentCollab.exe` 便携运行；如需卸载，运行 `Uninstall.cmd`（默认保留 `data/`）。
+
+> 暂未安装 .NET 8 Desktop Runtime？安装后仍可直接执行 `npm run start:web` 在浏览器使用。
+
+### 方式二：从源码克隆构建（全平台）
 
 ```bash
 git clone https://github.com/czj-daniel-knox/tenmor.git

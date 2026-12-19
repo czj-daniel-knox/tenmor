@@ -8,6 +8,9 @@ import path from 'node:path';
 import {ROOT,write} from '../shared/io.mjs';
 test('实际 MCP stdio 客户端调用共享后台，保留旧工具，成员查询、派发与侧栏增量同步',{timeout:18000},async t=>{
   const dataDir=fs.mkdtempSync(path.join(ROOT,'temp/mcp-'));
+  write(path.join(dataDir,'connections.json'),['antigravity','codex','pi'].map((kind,i)=>({
+    id:kind,kind,name:['Antigravity','Codex','Pi'][i],builtin:true,status:'ready',defaultModel:'mock-model',models:[{id:'mock-model',name:'Mock',levels:['low','high']}],
+  })));
   const service=await listen({dataDir,port:0,background:false,execute:async()=>({text:'来自模拟成员的实际回执'})});
   t.after(()=>service.close());
   write(path.join(dataDir,'service.json'),{url:service.url,token:service.token,pid:process.pid});

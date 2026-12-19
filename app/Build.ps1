@@ -1,6 +1,11 @@
+param([switch]$SkipNodeTxt)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
+foreach($d in @('cache\dotnet','cache\packages','cache\http','temp')){
+ $p=Join-Path $root $d
+ if(!(Test-Path -LiteralPath $p)){New-Item -ItemType Directory -Path $p -Force|Out-Null}
+}
 $env:DOTNET_CLI_HOME=Join-Path $root 'cache\dotnet'
 $env:DOTNET_NOLOGO='1'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
@@ -43,10 +48,13 @@ public static class HostModelResolver {
  }
 }
 [void][Reflection.Assembly]::LoadFrom($hostModel)
-$templates=Get-ChildItem -Path (Join-Path $dotnet 'packs\Microsoft.NETCore.App.Host.win-x64\8.*\runtimes\win-x64\native\apphost.exe')|Sort-Object -Property FullName
+$templates=@(Get-ChildItem -Path (Join-Path $dotnet 'packs\Microsoft.NETCore.App.Host.win-x64\8.*\runtimes\win-x64\native\apphost.exe') -ErrorAction SilentlyContinue|Sort-Object -Property FullName)
+if(-not $templates.Count){throw 'Missing .NET 8 apphost template. Please install .NET 8 SDK (x64).'}
 $exe=Join-Path $root 'AgentCollab.exe'
 $dll=Join-Path $root 'app\bin\AgentCollab.dll'
-[Microsoft.NET.HostModel.AppHost.HostWriter]::CreateAppHost(@($templates)[-1].FullName,$exe,'app\bin\AgentCollab.dll',$true,$dll,$false)
-$node=(Get-Command node.exe).Source
-[IO.File]::WriteAllText((Join-Path $root 'app\node.txt'),$node,[Text.UTF8Encoding]::new($false))
+[Microsoft.NET.HostModel.AppHost.HostWriter]::CreateAppHost($templates[-1].FullName,$exe,'app\bin\AgentCollab.dll',$true,$dll,$false)
+if(-not $SkipNodeTxt){
+ $node=(Get-Command node.exe).Source
+ [IO.File]::WriteAllText((Join-Path $root 'app\node.txt'),$node,[Text.UTF8Encoding]::new($false))
+}
 Get-Item $exe | Select-Object FullName,Length
