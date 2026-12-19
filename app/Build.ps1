@@ -24,7 +24,8 @@ $dotnet=Split-Path (Get-Command dotnet).Source -Parent
 $version=(dotnet --version)
 $hostModel=Join-Path $dotnet "sdk\$version\Microsoft.NET.HostModel.dll"
 if($PSVersionTable.PSEdition -ne 'Core'){
- $depDir=Join-Path $dotnet "sdk\$version\Sdks\Microsoft.NET.Sdk\tools\net472"
+ $sdkDir=Join-Path $dotnet "sdk\$version"
+ $depDir=Join-Path $sdkDir 'Sdks\Microsoft.NET.Sdk\tools\net472'
  $net472=Join-Path $depDir 'Microsoft.NET.HostModel.dll'
  if(Test-Path -LiteralPath $net472){
   if(-not ('HostModelResolver' -as [type])){
@@ -33,17 +34,20 @@ using System;
 using System.IO;
 using System.Reflection;
 public static class HostModelResolver {
-  public static void Install(string dir) {
+  public static void Install(string[] dirs) {
     AppDomain.CurrentDomain.AssemblyResolve += (s, a) => {
       var name = new AssemblyName(a.Name).Name;
-      var p = Path.Combine(dir, name + ".dll");
-      return File.Exists(p) ? Assembly.LoadFrom(p) : null;
+      foreach (var dir in dirs) {
+        var p = Path.Combine(dir, name + ".dll");
+        if (File.Exists(p)) return Assembly.LoadFrom(p);
+      }
+      return null;
     };
   }
 }
 '@
   }
-  [HostModelResolver]::Install($depDir)
+  [HostModelResolver]::Install(@($depDir,$sdkDir))
   $hostModel=$net472
  }
 }
