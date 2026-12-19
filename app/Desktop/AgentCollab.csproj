@@ -21,4 +21,14 @@
    <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
   </ItemGroup>
  </Target>
+ <Target Name="CreateRootAppHost" AfterTargets="Publish" Condition="'$(RootAppHostPath)' != '' and '$(AppHostSourcePath)' != '' and Exists('$(AppHostSourcePath)')">
+  <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                 AppHostDestinationPath="$(RootAppHostPath)"
+                 AppBinaryName="app\bin\$(AssemblyName)$(TargetExt)"
+                 IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                 WindowsGraphicalUserInterface="true"
+                 Retries="3"
+                 RetryDelayMilliseconds="200"
+                 EnableMacOSCodeSign="false" />
+ </Target>
 </Project>

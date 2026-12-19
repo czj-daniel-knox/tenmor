@@ -35,5 +35,5 @@ jobs:
         run: npm test
 
       - name: Build Windows desktop app
-        shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File app/Build.ps1 -SkipNodeTxt
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File app/Build.ps1 -SkipNodeTxt
