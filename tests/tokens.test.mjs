@@ -25,23 +25,18 @@ test('Pi 不丢失工具调用之间的多段用量，ACP 不把上下文占用�
  assert.equal(usageOf({input_tokens:300,output_tokens:20,cached_input_tokens:100}).totalTokens,320);
  assert.equal(usageOf({prompt_tokens:50,completion_tokens:2,total_tokens:52}).totalTokens,52);
 });
-test('相对单 Agent 增幅不超过 10% 即达标，无基线、缺数据或任务不同时不判断',()=>{
+test('保留历史直连观测值，用量只作记录，缺失或任务不一致时不比较',()=>{
  const task=n=>({invoked:true,usage:n==null?undefined:{totalTokens:n}});
  const current={run:{status:'completed',id:'new',key:'one',tasks:[task(200),task(20)]}};
- assert.equal(account(current,[]).overTarget,undefined);
  const past=[{id:'old',accounting:{referenceKey:'one',solo:true,totalTokens:200}}];
- assert.equal(account(current,past).overTarget,false);
- assert.equal(account(current,past).targetPercent,10);
- current.run.tasks[1]=task(21);assert.equal(account(current,past).overTarget,true);
+ assert.equal(account(current,[]).baseline,undefined);
+ for(const n of [0,20,21,50000]){
+   current.run.tasks[1]=task(n);
+   const measured=account(current,past);
+   assert.equal(measured.totalTokens,200+n);assert.equal(measured.baseline,200);
+   assert.equal('overTarget' in measured,false);assert.equal('targetPercent' in measured,false);
+ }
  current.run.tasks.push(task(null));assert.equal(account(current,past).complete,false);
- assert.equal(account(current,past).overTarget,undefined);
- current.run.tasks.pop();current.run.key='two';assert.equal(account(current,past).overTarget,undefined);
-});
-test('单 Agent 基线不可整除时只取可用的整数 token，不按显示百分比舍入',()=>{
- const past=[{id:'solo',accounting:{referenceKey:'sample',solo:true,totalTokens:17207}}];
- const result=totalTokens=>account({run:{id:'pair',status:'completed',key:'sample',tasks:[{invoked:true,usage:{totalTokens}}]}},past);
- assert.equal(result(18927).overTarget,false);
- assert.equal(result(18928).overTarget,true);
- assert.equal(result(53004).overTarget,true);
- assert.equal(result(17207).difference,0);
+ assert.equal(account(current,past).baseline,undefined);
+ current.run.tasks.pop();current.run.key='two';assert.equal(account(current,past).baseline,undefined);
 });

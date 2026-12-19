@@ -34,6 +34,7 @@ try {
  const pane=page.frameLocator('iframe');
  const composer=pane.locator('#composer');
  await composer.waitFor();
+ assert.match(await pane.locator('.strategy').textContent(),/智能协作/);
  await composer.fill('请检查登录问题并修复。');await composer.press('Enter');
  await pane.locator('.run-link').waitFor();
  assert.equal(test.scheduler.busy(test.id),true);
@@ -46,8 +47,14 @@ try {
  await pane.getByText('当前轮已接收',{exact:true}).first().waitFor();
  await screen(page,'sidebar-task');
  await test.scheduler.settle(test.id);
+ await pane.locator('.handoff-task').filter({hasText:'后续 #3'}).click();
+ await pane.locator('.detail-wrap h3').filter({hasText:'补充登录回归测试'}).waitFor();
+ await pane.locator('.handoff-task').filter({hasText:'依赖 #2'}).click();
+ await pane.locator('.detail-wrap h3').filter({hasText:'修复登录状态失效'}).waitFor();
+ assert.ok(await pane.locator('.detail-wrap').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await screen(page,'sidebar-handoff');
  await click(pane,'close-panel');
- await pane.locator('.prose').getByText(/已修复登录状态/).waitFor();
+ await pane.locator('#history .prose').getByText(/已修复登录状态/).waitFor();
  for(const width of [320,360,480]){
    await page.setViewportSize({width,height:780});await page.waitForTimeout(240);
    const out=await pane.locator('body').evaluate(el=>[...el.querySelectorAll('#header button,#toolbar button')].filter(e=>{

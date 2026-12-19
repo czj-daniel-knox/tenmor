@@ -1,21 +1,13 @@
 // One source for the options shown before sending and the checks before launching a process.
-// A comparison never launches another model. Use integer counts, not rounded UI percentages.
-export const tokenTargetPercent=10;
-export function tokenComparison(total,baseline) {
- if(!Number.isSafeInteger(total)||total<0||!Number.isSafeInteger(baseline)||baseline<=0)return;
- const limit=BigInt(baseline)*BigInt(100+tokenTargetPercent)/100n;
- return {baseline,targetPercent:tokenTargetPercent,difference:(total-baseline)/baseline*100,
-   overTarget:BigInt(total)>limit};
-}
 export const modes=[
  ['workspace-write','按成员权限','本地成员遵循各自的工具权限与审批，模型服务只接收你选中的内容。'],
  ['read-only','只读','仅派给能限制写入的成员。其余本地成员暂停参加。'],
  ['worktree','独立工作树','只让支持独立 Git 工作树的本地成员执行。其他成员不会在原项目中动手。']
 ];
 export const strategies=[
- ['auto','按需协作','主 Agent 能直接完成时就直接回答。只有派单后才核验汇总。'],
- ['solo','仅主 Agent','原文直达主 Agent，不附调度指令。仍可在开头 @ 特定成员。'],
- ['confirm','派单前确认','先看任务范围与参与者，再决定是否分派。']
+ ['auto','智能协作','直接说目标。主 Agent 按成员能力分工，衔接各环节并核验交付。'],
+ ['solo','仅主 Agent','交给主 Agent 独立完成。仍可在开头 @ 其他成员。'],
+ ['confirm','派单前确认','先看每位成员的任务、依赖和交付要求，确认后再派发。']
 ];
 export function capability(member,mode='workspace-write',connection={}) {
  const {kind,driver,session_id,isolated}=member||{};

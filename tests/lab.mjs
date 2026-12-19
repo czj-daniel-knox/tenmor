@@ -31,8 +31,8 @@ export async function lab({port=0}={}) {
      const api=th.participants.find(p=>p.kind==='api');
      return {text:JSON.stringify({dispatch:ctx.text.match(/"dispatch":"([a-f0-9]+)"/)?.[1],message:'我先核对现有登录流程，再请 Codex 修复会话续期并补上回归测试。最后我会检查文件变更和测试结果。',tasks:[
        {member_id:member.id,title:'梳理会话续期流程',instruction:'定位会话失效的原因，检查令牌刷新顺序。'},
-       {member_id:worker.id,title:'修复登录状态失效',instruction:'修正刷新令牌过期后的重试逻辑，保留现有接口。'},
-       {member_id:worker.id,title:'补充登录回归测试',instruction:'增加登录态保持、退出和过期边界用例。'},
+       {member_id:worker.id,title:'修复登录状态失效',instruction:'修正刷新令牌过期后的重试逻辑，保留现有接口。',depends_on:[1]},
+       {member_id:worker.id,title:'补充登录回归测试',instruction:'增加登录态保持、退出和过期边界用例。',depends_on:[2]},
        ...(ctx.text.includes('审阅材料')&&api?[{member_id:api.id,title:'审阅设计方案',instruction:'请审阅这份设计。',materials:['方案.md']}]:[])]})};
    }
    if(phase==='work') {

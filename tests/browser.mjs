@@ -23,6 +23,8 @@ async function validate() {
    await page.waitForSelector('#composer',{timeout:3500});
    assert.equal(await page.locator('select').count(),0);
    assert.equal(await page.locator('#composer').evaluate(e=>e.tagName),'TEXTAREA');
+   assert.match(await page.locator('.strategy').textContent(),/智能协作/);
+   assert.match(await page.locator('#composer').getAttribute('placeholder'),/直接描述目标/);
    await screen(page,'empty');
    await click(page,'members');await see(page,'本次会话成员');
    await click(page,'add-member');
@@ -61,8 +63,15 @@ async function validate() {
    await page.fill('#task-input','保持兼容');await page.press('#task-input','Enter');await see(page,'当前轮已接收');
    await screen(page,'detail');
    await instance.scheduler.settle(instance.id);
-   await page.locator('.prose').getByText(/已修复登录状态/).waitFor();
+   await page.locator('#history .prose').getByText(/已修复登录状态/).waitFor();
    assert.equal(await page.locator('.message').count(),3);
+   await page.locator('.handoff-task').filter({hasText:'依赖 #1'}).click();
+   await page.locator('.detail-wrap h3').filter({hasText:'梳理会话续期流程'}).waitFor();
+   await page.locator('.handoff-task').filter({hasText:'后续 #2'}).click();
+   await page.locator('.detail-wrap h3').filter({hasText:'修复登录状态失效'}).waitFor();
+   await screen(page,'handoff');
+   await page.locator('.handoff-task').filter({hasText:'核验 ·'}).click();
+   await page.locator('.detail-wrap h3').filter({hasText:'核验与汇总'}).waitFor();
    await click(page,'back');await screen(page,'completed');
    await click(page,'settings');await see(page,'Agent 与模型');await click(page,'prefs-connections');
    await screen(page,'settings');

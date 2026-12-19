@@ -28,10 +28,10 @@ function make(fn) {
  return {a,b,c,remote,id,s,store,materials,calls,send};
 }
 const plan=tasks=>({plan:true,text:JSON.stringify({message:'分工如下',tasks}),usage:{totalTokens:100}});
-test('明确不派单、封闭算式和固定回复直连，普通短需求与明确分工仍由主 Agent 决定',async()=>{
+test('只有用户明确不派单时直连，短题与普通需求仍由主 Agent 判断',async()=>{
  const {calls,send}=make();
  for(const t of ['本轮不派单，完成后说明','只回复 OK','123 + 7 等于多少？','检查登录','1+2，请二人分别核验','他说“不派单”，请分析'])await send(t);
- assert.deepEqual(calls.map(c=>c.phase),['direct','direct','direct','plan','plan','plan']);
+ assert.deepEqual(calls.map(c=>c.phase),['direct','plan','plan','plan','plan','plan']);
  assert.equal(calls[0].text,'本轮不派单，完成后说明');
 });
 test('主控单项自派在原会话内一并核验，工具报错则保留独立检查',async()=>{
@@ -47,21 +47,24 @@ test('主控单项自派在原会话内一并核验，工具报错则保留独�
   if(fail)assert.match(calls[2].text,/校验错误/);
  }
 });
-test('超额后只询问一次，拒绝停止后续派发，仍核验已完成结果',async()=>{
- const {s,id,store,calls,send}=make((ctx,{b,c})=>{
-  if(ctx.phase==='direct')return {text:'样本',usage:{totalTokens:200}};
-  if(ctx.phase==='plan')return plan([{member_id:b.id,instruction:'A'},{member_id:c.id,instruction:'B'},{member_id:b.id,instruction:'C'}]);
-  if(ctx.phase==='work')return {text:'已有 A 的证据',usage:{totalTokens:121}};
- });
- store.patch(id,{strategy:'solo'});await send('检查三个模块');
- store.patch(id,{strategy:'auto'});const pending=send('检查三个模块');
- const next=await until(()=>s.runs(id)[0]?.tasks.find(t=>t.attention==='dispatch'));
- const req=s.detail(id,next.id).request;
- assert.match(req.detail,/221 tokens/);s.answer(id,next.id,{id:req.id,allow:false});
- const r=await pending;
- assert.deepEqual(calls.map(c=>c.phase),['direct','plan','work','verify']);
- assert.equal(r.status,'partial');assert.equal(r.tasks.filter(t=>t.status==='declined').length,2);
- assert.match(calls.at(-1).text,/已有 A 的证据/);
+test('有历史直连记录时，分工前后用量无论多高或缺失都不会弹出确认或跳过任务',async()=>{
+ for(const reported of [0,15000,1500000,null]){
+  const {s,id,store,calls,send}=make((ctx,{b,c})=>{
+   const usage=reported===null?undefined:{totalTokens:reported};
+   if(ctx.phase==='direct')return {text:'样本',usage:{totalTokens:12000}};
+   if(ctx.phase==='plan')return {...plan([{member_id:b.id,instruction:'核验 A'},{member_id:c.id,instruction:'独立核查 B'}]),usage};
+   return {text:'验证证据',usage:{totalTokens:51000}};
+  });
+  store.patch(id,{strategy:'solo'});await send('核对两个数据源');
+  store.patch(id,{strategy:'auto'});const pending=send('核对两个数据源');
+  assert.equal(await until(()=>s.runs(id)[0]?.status==='attention'?'ask':!s.busy(id)&&'done'),'done');
+  const run=await pending;
+  assert.deepEqual(calls.map(c=>c.phase),['direct','plan','work','work','verify']);
+  assert.equal(run.status,'completed');
+  assert.equal(run.accounting.complete,reported!==null);
+  assert.doesNotMatch(calls[1].text,/默认自行完成|省额度|增幅|目标阈值/);
+  assert.match(calls[1].text,/组织协作/);assert.match(calls[1].text,/工具权限|沙箱/);
+ }
 });
 test('同一成员只复用本轮同名唯一材料与自身依赖，其他成员仍收原文，失败重试也保留完整材料',async()=>{
  const sent=[],body='原文标记'.repeat(300),raw='上游原始证据'.repeat(105);
@@ -140,7 +143,7 @@ test('不同任务只接收点名的依赖和材料，成员回执完整到主�
  const run=await send('原始约束不变',{attachments:[doc.id]});
  assert.equal(run.status,'completed');assert.equal(calls.length,5);
  assert.deepEqual(calls.map(c=>c.assets.length),[1,1,0,0,0]);
- assert.equal(calls[1].text,'检查 A');assert.equal(calls[2].text,'检查 B');
+ assert.match(calls[1].text,/^检查 A[\s\S]*后续任务 #3/);assert.equal(calls[2].text,'检查 B');
  assert.ok(calls[3].text.includes(first)&&!calls[3].text.includes(second));
  assert.ok(calls[4].text.includes(first)&&calls[4].text.includes(second));
  assert.ok(!calls.some(c=>c.text.includes('回执格式')));
@@ -286,37 +289,86 @@ test('只重试核验时携带证据，用户消息不混入内部调度提示',
  assert.equal(calls.at(-1).phase,'verify');
  assert.ok(!store.getMessages(id).some(m=>m.sender==='user'&&m.summary.includes('核对原始约束')));
 });
-test('已有同条件主 Agent 用量，规划超过 10% 时暂停，拒绝不再调度',async()=>{
- const {s,id,store,send,calls}=make((ctx,{b})=>{
-  if(ctx.phase==='direct')return {text:'已答复',usage:{totalTokens:90}};
-  if(ctx.phase==='plan')return plan([{member_id:b.id,instruction:'确认'}]);
- });
- store.patch(id,{strategy:'solo'});await send('复查测试结果');
- store.patch(id,{strategy:'auto'});const pending=send('复查测试结果');
- const req=await until(()=>s.runs(id)[0]?.tasks.find(t=>t.status==='attention'&&t.attention==='dispatch'));
- const ticket=s.detail(id,req.id).request;
- assert.match(ticket.detail,/超过 10%/);assert.match(ticket.detail,/90/);
- s.answer(id,req.id,{id:ticket.id,allow:false});
- assert.equal((await pending).status,'declined');assert.equal(calls.length,2);
+test('确认模式列出真实执行顺序、原任务号和依赖，拒绝后无人收到任务',async()=>{
+ const {s,id,store,send,calls}=make((ctx,{a,b,c})=>plan([
+  {member_id:a.id,instruction:'检查文档'},{member_id:b.id,instruction:'产出清单'},{member_id:c.id,instruction:'核对清单',depends_on:[2]}]));
+ store.patch(id,{strategy:'confirm'});const pending=send('请分工');
+ const t=await until(()=>s.runs(id)[0]?.tasks.find(t=>t.attention==='dispatch'));
+ const ticket=s.detail(id,t.id).request;
+ assert.match(ticket.detail,/1\. Codex · 任务 #2[\s\S]*依赖 #2 Codex[\s\S]*任务 #1 · 含最终核验/);
+ assert.doesNotMatch(ticket.detail,/增幅|tokens/);
+ s.answer(id,t.id,{id:ticket.id,allow:false});
+ assert.equal((await pending).status,'declined');assert.equal(calls.length,1);
 });
-test('规划恰好比直连多 10% 不暂停，超出一个 token 需确认',async()=>{
- for(const totalTokens of [11000,11001]){
-  const {s,id,store,send,calls}=make((ctx,{b})=>{
-   if(ctx.phase==='direct')return {text:'已答复',usage:{totalTokens:10000}};
-   if(ctx.phase==='plan')return {...plan([{member_id:b.id,instruction:'确认'}]),usage:{totalTokens}};
+test('独立主控任务后移，补问仍按原编号发给正确成员并保留交接记录',async()=>{
+ const {s,id,send,calls,b}=make((ctx,{a,b,c})=>{
+  if(ctx.phase==='plan')return plan([{member_id:a.id,instruction:'核验主流程'},{member_id:b.id,instruction:'检查 B'},{member_id:c.id,instruction:'检查 C'}]);
+  if(ctx.phase==='work'&&ctx.member.id===a.id)return {text:'{"clarify":2,"question":"B 的依据？"}'};
+ });
+ const pending=send('分别检查');
+ const state=await until(()=>s.runs(id)[0]?.tasks.find(t=>t.attention==='clarify'));
+ const ticket=s.detail(id,state.id).request;
+ assert.match(ticket.title,/Codex.*#2/);assert.match(ticket.detail,/检查 B/);
+ s.answer(id,state.id,{id:ticket.id,allow:true});
+ const run=await pending;
+ const source=run.tasks.find(t=>t.number===2),lead=run.tasks.find(t=>t.number===1),question=run.tasks.find(t=>t.phase==='clarify');
+ assert.equal(question.member_id,b.id);assert.equal(question.parent_task_id,source.id);
+ assert.match(calls[3].text,/"n":2/);
+ assert.equal(lead.clarification.task_id,source.id);assert.match(lead.result,/"clarify":2/);
+ assert.equal(s.detail(id,source.id).handoff.questions[0].id,question.id);
+ assert.equal(s.detail(id,question.id).handoff.source.id,source.id);
+ assert.equal(s.detail(id,question.id).handoff.review.id,run.tasks.at(-1).id);
+});
+test('越界补问或指向主控自身时不误发，控制 JSON 不作为最终答复',async()=>{
+ for(const n of [3,1]){
+  const {s,id,send,calls,store}=make((ctx,{a,b})=>{
+   if(ctx.phase==='plan')return plan([{member_id:a.id,instruction:'定义 A'},{member_id:b.id,instruction:'核对 A',depends_on:[1]}]);
+   if(ctx.phase==='verify')return {text:JSON.stringify({clarify:n,question:'证据？'})};
   });
-  store.patch(id,{strategy:'solo'});await send('验证边界');
-  store.patch(id,{strategy:'auto'});const pending=send('验证边界');
-  const state=await until(()=>s.runs(id)[0]?.tasks.find(t=>t.status==='attention')||(!s.busy(id)&&'done'));
-  if(totalTokens===11000){
-   assert.equal(state,'done');assert.equal((await pending).status,'completed');
-   assert.equal(calls.some(x=>x.phase==='work'),true);
-  }else{
-   assert.equal(state.attention,'dispatch');const req=s.detail(id,state.id).request;
-   assert.match(req.detail,/超过 10%/);s.answer(id,state.id,{id:req.id,allow:false});
-   assert.equal((await pending).status,'declined');assert.equal(calls.length,2);
-  }
+  const pending=send('协作核对');
+  await until(()=>!s.busy(id)||s.runs(id)[0]?.status==='attention');assert.equal(s.busy(id),false);
+  const run=await pending;
+  assert.equal(run.status,'partial');assert.equal(calls.length,4);
+  const msg=store.getMessages(id).at(-1).summary;assert.doesNotMatch(msg,/clarify/);assert.match(msg,/尚未核实/);
  }
+});
+test('同一成员切换会话后，不把原任务补问发到新上下文',async()=>{
+ const {s,id,send,calls}=make((ctx,{b})=>{
+  if(ctx.phase==='plan')return plan([{member_id:b.id,instruction:'检查 A'},{member_id:b.id,instruction:'检查 B'}]);
+  if(ctx.phase==='work'&&ctx.text==='检查 B')ctx.bind({session_id:'replaced-'+b.id,driver:'codex'});
+  if(ctx.phase==='verify')return {text:'{"clarify":1,"question":"A 的依据？"}'};
+ });
+ const pending=send('分开检查');
+ await until(()=>!s.busy(id)||s.runs(id)[0]?.status==='attention');assert.equal(s.busy(id),false);
+ const run=await pending;
+ assert.equal(run.status,'partial');assert.equal(calls.some(c=>c.phase==='clarify'),false);
+ assert.equal(s.detail(id,run.tasks.at(-1).id).unresolvedQuestion,'A 的依据？');
+});
+test('一次补问的授权不可复用，后续疑点留在详情，主聊天不输出控制指令',async()=>{
+ const {s,id,send,calls,store}=make((ctx,{b,calls})=>{
+  if(ctx.phase==='plan')return plan([{member_id:b.id,instruction:'检查 A'}]);
+  if(ctx.phase==='verify')return {text:JSON.stringify({clarify:1,question:calls.some(c=>c.phase==='clarify')?'还缺哪个样本？':'请补充来源'})};
+ });
+ const pending=send('核实样本');
+ const state=await until(()=>s.runs(id)[0]?.tasks.find(t=>t.attention==='clarify'));
+ s.answer(id,state.id,{id:s.detail(id,state.id).request.id,allow:true});
+ const run=await pending;
+ assert.equal(run.status,'partial');assert.equal(calls.filter(c=>c.phase==='clarify').length,1);
+ assert.equal(s.detail(id,run.tasks.at(-1).id).unresolvedQuestion,'还缺哪个样本？');
+ assert.doesNotMatch(store.getMessages(id).at(-1).summary,/clarify/);
+});
+test('成员标记受阻后，依赖链暂停，其他任务照常工作，主控可见证据和原任务编号',async()=>{
+ const {s,id,send,calls}=make((ctx,{b,c})=>{
+  if(ctx.phase==='plan')return plan([{member_id:b.id,instruction:'取样'},{member_id:c.id,instruction:'处理样本',depends_on:[1]},{member_id:c.id,instruction:'独立审阅'}]);
+  if(ctx.text.startsWith('取样'))return {text:'【受阻】缺少样本清单',usage:{totalTokens:203}};
+ });
+ const run=await send('处理样本与独立审阅');
+ const [up,down,free]=run.tasks.filter(t=>t.phase==='work');
+ assert.equal(run.status,'partial');assert.equal(up.status,'blocked');assert.equal(down.status,'blocked');assert.equal(free.status,'completed');
+ assert.equal(calls.length,4);assert.ok(!calls.some(c=>c.text.startsWith('处理样本')));
+ assert.match(calls.at(-1).text,/缺少样本清单/);assert.match(down.error,/#1 Codex/);
+ assert.equal(s.detail(id,up.id).handoff.next[0].id,down.id);
+ assert.equal(s.detail(id,down.id).handoff.inputs[0].id,up.id);
 });
 test('编辑后按新收件人投递，主聊天删除本地 @ 回到主控，任务插话禁止改投',async()=>{
  const hold=Promise.withResolvers();

@@ -5,6 +5,7 @@ import {read,write,append,lines,validId,uid,now,check} from '../../shared/io.mjs
 export function brief(task) {
   const {id,run_id,member_id,name,kind,model,effort,actualModel,actualEffort,title,step,phase,status,started_at,updated_at,ended_at,created_at,files,usage}=task;
   return {id,run_id,member_id,name,kind,model,effort,actualModel,actualEffort,title,step,phase,status,started_at,updated_at,ended_at,created_at,files,usage,
+    number:task.number,integratedReview:task.integratedReview,canMergeReview:task.canMergeReview,
     attention:task.request?.type||'',error:task.error?.slice(0,200)};
 }
 function overview(run) {
@@ -60,8 +61,16 @@ export class Journal {
         next_run_id:later.id,created_at:later.created_at,linked:true});
     }
     const resolved=this.runs(id).find(r=>r.retry_of===tid&&r.status==='completed');
+    const jobs=run.tasks.filter(t=>t.phase==='work');
+    const link=t=>({id:t.id,number:t.number,title:t.title,name:t.name,status:t.status,kind:t.kind});
+    const inputs=(task.deps||[]).map(i=>jobs[i]).filter(Boolean);
+    const next=jobs.filter(t=>t.deps?.some(i=>jobs[i]===task));
+    const source=run.tasks.find(t=>t.id===(task.parent_task_id||task.clarification?.task_id));
+    const questions=run.tasks.filter(t=>t.parent_task_id===tid);
+    const review=run.tasks.find(t=>t.id===task.verification_id&&t.id!==tid);
     return {...task,verification:task.verification||run.tasks.find(t=>t.id===task.verification_id)?.result,
-      constraints:run.constraints||'',dependencies:(task.deps||[]).map(i=>run.tasks.filter(t=>t.phase==='work')[i]?.title).filter(Boolean),
+      constraints:run.constraints||'',dependencies:inputs.map(t=>t.title),
+      handoff:{inputs:inputs.map(link),next:next.map(link),source:source&&link(source),questions:questions.map(link),review:review&&link(review)},
       accounting:run.accounting,events:lines(this.log(id,tid)),followups,resolvedBy:resolved?.id};
   }
   followups(id){return read(path.join(this.dir(id),'followups.json'),[]);}

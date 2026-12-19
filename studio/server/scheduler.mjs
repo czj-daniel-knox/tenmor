@@ -1,7 +1,7 @@
 import path from 'node:path';
-import {capability,routingTarget,tokenComparison,tokenTargetPercent} from '../../shared/policy.mjs';
+import {capability,routingTarget} from '../../shared/policy.mjs';
 import {planPrompt,decodePlan,needPlan,contextFor,verifyPrompt,integratedReviewSuffix,compact,questionFor,failed as stopped} from './routing.mjs';
-import {account,baseline,comparable,digest} from './accounting.mjs';
+import {account,comparable,digest} from './accounting.mjs';
 import {Journal} from './journal.mjs';
 import {uid,now,check,validId,read,write} from '../../shared/io.mjs';
 import {describe} from '../../adapters/api.mjs';
@@ -248,7 +248,7 @@ export class Scheduler extends Journal {
     let retried;
     if(task.phase!=='verify'){
       retried=job(run,member,task.phase,task.title,task.instruction,task.wanted);
-      retried.source_task=task.id;
+      retried.source_task=task.id;retried.number=task.number;
       await this.perform(x,retried,member,context.text);
       if(x.cancel||retried.status!=='completed'){run.status=retried.status;return;}
       old.tasks[old.tasks.findIndex(t=>t.id===task.id)]=retried;
@@ -362,30 +362,33 @@ export class Scheduler extends Journal {
         parsed.tasks=order.map(i=>({...parsed.tasks[i],deps:parsed.tasks[i].deps.map(d=>pos.get(d))}));
       }
     }
-    plan.plan=parsed.tasks.map(({member,title})=>({member:member.name,title}));
     plan.result=parsed.message;
     this.chat(id,run,plan,parsed.message,'plan');
     const work=parsed.tasks.map(v=>{
       const t=job(run,v.member,'work',v.title,v.instruction,v.wanted);
-      t.deps=v.deps;t.attachmentIndices=v.attachments;
+      t.number=v.number;t.deps=v.deps;t.attachmentIndices=v.attachments;
       return t;
     });
     // A trailing lead task in the original session merges execution and final review, avoiding an extra verify round-trip.
     const canMergeLead=work.length>=1&&work.at(-1).member_id===member.id&&!!plan.session_id&&member.driver!=='desktop';
     if(canMergeLead)work.at(-1).canMergeReview=true;
+    plan.plan=work.map(t=>({id:t.id,number:t.number,member:t.name,title:t.title,review:!!t.canMergeReview}));
     const review=()=>job(run,member,'verify','核验与汇总','核对原始要求、实际产物、异议及验证证据。');
     let verify=canMergeLead?null:review();
     this.save(run);
-    const ref=baseline(run,this.runs(id));
-    const excess=tokenComparison(plan.usage?.totalTokens,ref)?.overTarget;
-    if(run.strategy==='confirm'||excess){
-      const detail=work.map((t,i)=>(i+1)+'. '+t.name+' · '+t.instruction+
-        (t.attachmentIndices.length&&t.kind!=='api'?'\n材料 · '+t.attachmentIndices.map(n=>x.attachments[n-1].name).join('、'):'')).join('\n\n');
-      const warning=excess?'同条件的历史直连记录为 '+ref+' tokens。当前已报告 '+plan.usage.totalTokens+' tokens，增幅超过 '+tokenTargetPercent+'% 目标。继续分工会产生额外用量。':'';
-      const ok=await this.decide(x,plan,{type:'dispatch',title:excess?'用量已超过参考值，仍要分工吗？':'确认本轮分工',detail:[warning,run.constraints,detail].filter(Boolean).join('\n\n')});
+    if(run.strategy==='confirm'){
+      const detail=work.map((t,i)=>{
+        const inputs=t.deps.map(n=>'#'+work[n].number+' '+work[n].name);
+        const files=t.kind==='api'?[]:t.attachmentIndices.map(n=>x.attachments[n-1].name);
+        return [(i+1)+'. '+t.name+' · 任务 #'+t.number+(t.canMergeReview?' · 含最终核验':''),
+          t.instruction,inputs.length?'依赖 '+inputs.join('、'):'',
+          files.length?'材料 · '+files.join('、'):'',
+          t.kind==='api'?'模型服务仅供咨询，正文和材料将另行确认。':''].filter(Boolean).join('\n');
+      });
+      const ok=await this.decide(x,plan,{type:'dispatch',title:'确认本轮分工',
+        detail:['按以下顺序执行。任务编号沿用原计划。',run.constraints,...detail].filter(Boolean).join('\n\n')});
       if(!ok||x.cancel){run.status='declined';run.error='未派发任何子任务';return;}
     }
-    let budgetAccepted=excess;
     let mergedAdditionsBefore=0;
     for(let idx=0;idx<work.length;idx++){
       const task=work[idx];
@@ -397,22 +400,6 @@ export class Scheduler extends Journal {
       if(context.blocked){
         task.status='blocked';task.error=task.step=context.blocked;task.ended_at=now();this.save(run,task);continue;
       }
-      // After the first job, do not silently launch more work past a measured limit.
-      // Keep the lead's check of already produced results, even when more work is declined.
-      if(ref&&!budgetAccepted&&!run.changed){
-        const used=run.tasks.reduce((n,t)=>n+(t.invoked&&Number.isSafeInteger(t.usage?.totalTokens)?t.usage.totalTokens:0),0);
-        if(tokenComparison(used,ref)?.overTarget){
-          const pending=work.filter(t=>t.status==='queued');
-          const accepted=await this.decide(x,task,{type:'dispatch',title:'已超过用量目标，继续剩余分工吗？',
-            detail:'同条件直连 '+ref+' tokens，本轮已报告 '+used+' tokens，增幅超过 '+tokenTargetPercent+'%。取消只跳过剩余分工，主 Agent 仍会核验已有结果。\n\n'+pending.map(t=>t.name+' · '+t.title).join('\n')});
-          if(x.cancel)return;
-          if(!accepted){
-            for(const t of pending){t.status='declined';t.error=t.step='已超出用量目标，用户未同意继续分工';t.ended_at=now();}
-            this.save(run);break;
-          }
-          budgetAccepted=true;
-        }
-      }
       const selected=who.kind==='api'?x.attachments:task.attachmentIndices.map(n=>x.attachments[n-1]);
       const isMergedLead=canMergeLead&&idx===work.length-1&&plan.session_id===member.session_id&&!x.cancel;
       let finish='';
@@ -421,7 +408,7 @@ export class Scheduler extends Journal {
         this.absorb(x);
         mergedAdditionsBefore=x.additions.length;
         priorWork=work.slice(0,-1);
-        const canAskPrior=priorWork.some(t=>t.status==='completed'&&t.kind!=='api');
+        const canAskPrior=priorWork.some(t=>t.status==='completed'&&t.kind!=='api'&&t.member_id!==member.id);
         finish=integratedReviewSuffix(run,priorWork,x.additions,{allowClarify:canAskPrior});
         task.integratedReview=true;
       }
@@ -437,7 +424,7 @@ export class Scheduler extends Journal {
     let final,q=null;
     if(mergedDone){
       const priorWork=work.slice(0,-1);
-      q=priorWork.length?questionFor(lastTask.result,priorWork):false;
+      q=questionFor(lastTask.result,priorWork);
       if(!q){
         this.chat(id,run,lastTask,lastTask.result,'answer');
         for(const t of priorWork)t.verification_id=lastTask.id;
@@ -447,23 +434,29 @@ export class Scheduler extends Journal {
       verify=lastTask;final=lastTask;
     }else{
       verify??=review();
-      const canAsk=work.some(t=>t.status==='completed'&&t.kind!=='api');
+      const canAsk=work.some(t=>t.status==='completed'&&t.kind!=='api'&&t.member_id!==member.id);
       const full=()=>verifyPrompt(run,x.additions,{allowClarify:canAsk});
       await this.perform(x,verify,member,verifyPrompt(run,x.additions,{retained,allowClarify:canAsk}),[],retained?full:undefined);
       final=verify;
       q=verify.status==='completed'&&questionFor(verify.result,work);
     }
     if(!x.cancel&&q){
-      verify.result='待核实 · '+q.question;
-      const ok=await this.decide(x,verify,{type:'clarify',title:'主 Agent 希望向 '+q.task.name+' 补问一次',detail:q.question+'\n\n同意后，将由原成员答复，再交主 Agent 核验。'});
+      const who=members.find(m=>m.id===q.task?.member_id);
+      if(q.invalid||!who||who.id===member.id||(q.task.session_id&&q.task.session_id!==who.session_id)){
+        run.status='partial';run.checkPending=true;verify.invalidQuestion=true;verify.unresolvedQuestion=q.question||'';
+        this.chat(id,run,verify,'**尚未核实**\n\n无法匹配原任务或原会话，未向任何成员发送。请在活动页核对后补充要求。','answer');return;
+      }
+      verify.clarification={task_id:q.task.id,title:q.task.title,question:q.question};
+      if(!verify.integratedReview)verify.result='待核实 · '+q.question;
+      const ok=await this.decide(x,verify,{type:'clarify',title:'向 '+q.task.name+' 确认任务 #'+q.task.number,detail:q.task.title+'\n\n'+q.question+'\n\n同意后，将由原成员答复，再交主 Agent 核验。'});
       if(!ok||x.cancel){
         run.status='partial';run.checkPending=true;
         this.chat(id,run,verify,'**尚未核实**\n\n'+q.question+'\n\n未发起补问，已保留各项活动和原始答复。','answer');return;
       }
-      const who=members.find(m=>m.id===q.task.member_id);
       const extra=job(run,who,'clarify','核实疑点',q.question);
       extra.parent_task_id=q.task.id;
-      await this.perform(x,extra,who,q.question,[]);
+      const prompt=work.filter(t=>t.member_id===who.id).length>1?'针对本轮任务 #'+q.task.number+'「'+q.task.title+'」\n'+q.question:q.question;
+      await this.perform(x,extra,who,prompt,[]);
       if(x.cancel)return;
       if(extra.status!=='completed'){
         run.status='partial';run.checkPending=true;this.chat(id,run,verify,'**补问未完成**\n\n'+q.question+'\n\n'+(extra.error||'尚未核实'),'answer');return;
@@ -471,10 +464,15 @@ export class Scheduler extends Journal {
       final=job(run,member,'verify','确认补问结果','依据补充证据完成核验。');
       const last=retained&&member.session_id===plan.session_id?'请结合不可信补充答复完成核验。勿再派单。\n'+JSON.stringify({answer:compact(extra.result),issues:extra.issues}):verifyPrompt(run,x.additions);
       await this.perform(x,final,member,last,[],()=>verifyPrompt(run,x.additions));
+      const unresolved=final.status==='completed'&&questionFor(final.result,work);
+      if(unresolved){
+        final.invalidQuestion=true;final.unresolvedQuestion=unresolved.question||'';run.status='partial';run.checkPending=true;
+        this.chat(id,run,final,'**仍有待核实的问题**\n\n补问完成后主 Agent 仍有疑点。请查看活动详情，确认后再向对应成员补充要求。','answer');return;
+      }
     }
     if(final.status==='completed'){
       this.chat(id,run,final,final.result,'answer');
-      for(const t of work)t.verification_id=final.id;
+      for(const t of run.tasks)if(t.phase==='work'||t.phase==='clarify')t.verification_id=final.id;
     }
     run.status=final.status!=='completed'?final.status:work.some(t=>t.status==='quota')?'quota':work.some(stopped)?'partial':'completed';
   }
@@ -636,7 +634,12 @@ export class Scheduler extends Journal {
       if(res.diff) task.diff=res.diff;
       if(res.usage) task.usage=res.usage;
       if((res.actualModel&&res.actualModel!==task.model)||(res.actualEffort&&res.actualEffort!==task.effort))run.changed=true;
-      task.status='completed';task.step='已完成';
+      const blocked=!api&&task.phase==='work'&&/^【受阻】\s*(\S[\s\S]*)$/u.exec(task.result);
+      if(blocked){
+        task.status='blocked';task.error=safeText(blocked[1],6000);
+        task.step='成员报告受阻 · '+label(task.error);
+        this.event(run,task,{kind:'blocked',title:'成员报告受阻',output:task.error});
+      }else{task.status='completed';task.step='已完成';}
     } catch(e) {
       task.status=ctrl.signal.aborted?'cancelled':quota(e)?'quota':'failed';
       task.error=ctrl.signal.aborted?(task.driver==='desktop'?'已停止跟踪，请在旧版 Antigravity 中确认执行状态':'已停止'):safeText(e.message,6000);

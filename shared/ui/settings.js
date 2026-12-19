@@ -33,7 +33,7 @@ function content(s,k) {
  const cfg=s.config;
  switch(k) {
  case 'general':return setting('新会话主 Agent','已有会话保留各自选择',B('default-lead','ChevronDown','新会话主 Agent','','outline',s.connections.find(c=>c.id===cfg.lead_provider)?.name||'选择本地成员'))+
-  '<h4>新会话的协作方式</h4>'+strategies.map(([v,n,d])=>setting(n,d,B('default-strategy',(cfg.strategy||'auto')===v?'CircleCheck':'Network',n,v,(cfg.strategy||'auto')===v?'accent':''))).join('')+
+  '<h4>新会话默认方式</h4><p class="hint">新建会话后可以直接发送任务。你也可以在输入框中临时切换本会话的协作方式。</p>'+strategies.map(([v,n,d])=>setting(n,d,B('default-strategy',(cfg.strategy||'auto')===v?'CircleCheck':'Network',n,v,(cfg.strategy||'auto')===v?'accent':''))).join('')+
   '<hr>'+setting('回车发送','Shift + Enter 换行。关闭后使用 Ctrl + Enter 发送。',key(s,'enter_send'))+setting('保存草稿','分别保留各会话上次未发送的内容',key(s,'save_drafts'))+
   setting('自动展开活动','开始协作时，在较宽的窗口打开右侧栏',key(s,'show_activity'))+
   setting('已归档会话','可恢复以前归档的协作记录',B('search','Archive','已归档会话','archive','outline','查看'));

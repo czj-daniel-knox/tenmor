@@ -1,4 +1,4 @@
-import {routeWarning} from './controls.js';
+import {routeWarning,strategy} from './controls.js';
 import {routingTarget} from '../policy.mjs';
 import {$,$$,act,I,B,h,logo,base,avatar,elapsed,modelFull} from './kit.js';
 import {nav,header,toolbar,progress,message} from './chat.js';
@@ -109,7 +109,8 @@ export async function mount(bridge) {
    replace('#toolbar',toolbar(s));
    const btn=$('[data-a="send"]');
    btn.disabled=!editor.value.trim()||s.requesting||!!s.thread?.archived;
-   editor.placeholder=s.memo?'记录备忘，仅在会话中保存…':s.busy?'补充要求，或 @ 提及成员…':'描述任务，输入 @ 提及成员…';
+   editor.placeholder=s.memo?'记录备忘，仅在会话中保存…':s.busy?'补充要求，或 @ 提及成员…':
+    strategy(s)==='solo'?'交给主 Agent，或 @ 指定成员…':strategy(s)==='confirm'?'描述目标，派单前先看分工…':'直接描述目标，或 @ 指定成员…';
    replace('#attachments',(s.memo?B('memo','StickyNote','退出备忘模式','','chip','备忘 ×'):'')+
     s.files.map(a=>`<div class="chip">${B('preview','FileText',a.name,a.id,'',a.name)}${B('detach','X','移除附件',a.id,'tiny')}</div>`).join(''));
    replace('#pending',(s.room?.followups||[]).filter(f=>!f.task_id&&['sending','failed','queued','paused'].includes(f.status)).map(followItem).join(''));

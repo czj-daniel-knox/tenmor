@@ -43,4 +43,15 @@ test('实际 MCP stdio 客户端调用共享后台，保留旧工具，成员查
   assert.ok(!real.isError);
   assert.equal(service.scheduler.runs(thread_id)[0].external,true);
   assert.equal(service.store.getMessages(thread_id).length,2);
+  // Revisit an earlier plan without contacting an engine or using the user's sessions.
+  const prior=service.store.upsertThread({title:'交接复验',workspace:dataDir,status:'active',negotiation_rounds:1,rework_rounds:2});
+  const args={thread_id:prior.thread_id,workspace:dataDir,dry_run:true};
+  const proposal=await client.callTool({name:'collab_negotiate',arguments:{...args,title:'新分工',task_brief:'新增验收要求'}});
+  assert.ok(!proposal.isError);
+  assert.match(proposal.content[0].text,/协商完成/);
+  const rework=await client.callTool({name:'collab_dispatch_codex',arguments:{...args,is_rework:true,objective:'根据新增证据修订'}});
+  assert.ok(!rework.isError);
+  assert.doesNotMatch(rework.content[0].text,/熔断|返工上限/);
+  const thread=service.store.getThread(prior.thread_id);
+  assert.equal(thread.negotiation_rounds,1);assert.equal(thread.rework_rounds,2);
 });

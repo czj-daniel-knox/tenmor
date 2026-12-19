@@ -77,7 +77,7 @@ export function progress(run) {
   const work=run.tasks.filter(t=>t.phase==='work');
   const pool=work.length?work:run.tasks;
   const count=pool.filter(t=>t.status==='completed').length;
-  const current=pool.find(t=>t.status==='running'||t.status==='attention');
+  const current=run.tasks.find(t=>t.status==='running'||t.status==='attention');
   const waiting=run.status==='attention', active=['running','attention'].includes(run.status),ok=run.status==='completed';
   const duration=elapsed(run.created_at,run.ended_at);
   const summary=waiting?'待我处理'+(current?' · '+current.name:''):active?(current?'正在协作 · '+current.name+' · '+current.title:'正在协作'):ok?'协作完成':label(run.status);
