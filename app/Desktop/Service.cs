@@ -11,7 +11,7 @@ internal static class Service {
     public static async Task<Connection?> Ping() {
         try {
             var info=JsonSerializer.Deserialize<Connection>(await File.ReadAllTextAsync(runtime));
-            if(info==null||info.version!="2.1.0"||!Regex.IsMatch(info.url,@"\Ahttp://127\.0\.0\.1:\d{1,5}\z")||!Regex.IsMatch(info.token,@"\A[a-f0-9]{64}\z"))return null;
+            if(info==null||info.version!="3.0.0"||!Regex.IsMatch(info.url,@"\Ahttp://127\.0\.0\.1:\d{1,5}\z")||!Regex.IsMatch(info.token,@"\A[a-f0-9]{64}\z"))return null;
             using var health=JsonDocument.Parse(await http.GetStringAsync(info.url+"/api/health"));
             if(health.RootElement.GetProperty("app").GetString()!="AgentCollab"||health.RootElement.GetProperty("pid").GetInt32()!=info.pid)return null;
             using var req=new HttpRequestMessage(HttpMethod.Post,info.url+"/api/ping");
@@ -32,7 +32,7 @@ internal static class Service {
                 if(File.Exists(candidate)){node=candidate;break;}
             }
         }
-        if(!File.Exists(node)) throw new InvalidOperationException("找不到本机 Node.js，请安装 Node.js 20+ 或在 app/node.txt 中指定 node.exe 路径。");
+        if(!File.Exists(node)) throw new InvalidOperationException("找不到本机 Node.js，请安装 Node.js 22+ 或在 app/node.txt 中指定 node.exe 路径。");
         var start=new ProcessStartInfo(node){CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=Program.Root};
         start.ArgumentList.Add(Path.Combine(Program.Root,"studio","server","daemon.mjs"));
         start.Environment["TEMP"]=start.Environment["TMP"]=Path.Combine(Program.Root,"temp");

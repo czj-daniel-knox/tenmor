@@ -15,7 +15,7 @@ export function choose({connection:c,member:m,phase,permission}) {
     return 'api';
   }
   if(c.kind==='codex') {
-    if(permission==='worktree') {
+    if(permission==='worktree' && m.driver==='cli') {
       return 'cli';
     }
     return m.driver|| (c.transport==='cli'?'cli':'codex');

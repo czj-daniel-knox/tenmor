@@ -11,6 +11,8 @@ import {
   RESOURCE_MIME_TYPE,
 } from '@modelcontextprotocol/ext-apps/server';
 import { CollabStore } from './store.mjs';
+import { isManagedWorker, recursionDepth } from '../../adapters/mcp-guard.mjs';
+import { APP_VERSION } from '../../shared/version.mjs';
 import {
   findCodexBinary,
   runCodexTask,
@@ -65,6 +67,64 @@ function parseCliArgs(argv) {
 const cli = parseCliArgs(process.argv.slice(2));
 const store = new CollabStore(cli.dataDir);
 const watchManager = {checkAll:args=>callService(cli.dataDir,'watch.checkReport',args,'mcp')};
+
+// P0：防受管理子进程递归派单 + 后台忙碌仲裁 + 长任务异步回执注册表
+const asyncJobs = new Map();
+const localClaims = new Set();
+
+function guardNoRecursion() {
+  if (isManagedWorker()) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: '当前运行在受管理的子 Agent 会话中，禁止递归调用协作室派单工具。' }],
+    };
+  }
+  return null;
+}
+
+async function claimThreadExecution(threadId, title = '') {
+  if (localClaims.has(threadId)) {
+    throw new Error('该会话已有正在执行的协作任务，请等待完成或查询进度');
+  }
+  let claimId = '';
+  try {
+    const res = await callService(
+      cli.dataDir,
+      'mcp.claim',
+      { id: threadId, owner: `mcp:${cli.client}`, title, recursion_depth: recursionDepth() },
+      'mcp',
+    );
+    claimId = res.claim_id || '';
+  } catch (e) {
+    if (/正在执行|禁止递归/.test(e.message)) throw e;
+    // 后台服务未启动时降级使用进程内本地互斥
+  }
+  localClaims.add(threadId);
+  return { claimId };
+}
+
+async function releaseThreadExecution(threadId, claimId = '') {
+  localClaims.delete(threadId);
+  if (!claimId) return;
+  try {
+    await callService(cli.dataDir, 'mcp.release', { id: threadId, claim_id: claimId }, 'mcp');
+  } catch {
+    // 忽略后台释放失败
+  }
+}
+
+function registerAsyncJob(entry) {
+  asyncJobs.set(entry.job_id, entry);
+  if (asyncJobs.size > 64) {
+    for (const [k, v] of asyncJobs) {
+      if (v.status !== 'running') {
+        asyncJobs.delete(k);
+        if (asyncJobs.size <= 64) break;
+      }
+    }
+  }
+  return entry;
+}
 async function trackingThread(thread_id,session,followup_prompt) {
   // A watch is an observation. Neither the current project nor a participant binding may be replaced.
   const current=thread_id&&store.getThread(thread_id);
@@ -88,7 +148,7 @@ const APP_URI = 'ui://agent-collab/chat.html';
 
 const server = new McpServer({
   name: 'agent-collab',
-  version: '2.1.0',
+  version: APP_VERSION,
 });
 
 // 注册单文件 MCP App UI 资源（每次打开实时从磁盘读取，便于快速迭代）
@@ -149,12 +209,12 @@ registerAppTool(
     },
   },
   async (args = {}) => {
-    const snapshot = store.getDashboardSnapshot(args.thread_id || '', {
+    const snapshot = store.getModelSafeSnapshot(args.thread_id || '', {
       includeArchived: Boolean(args.include_archived),
     });
     const active = snapshot.active_thread;
     const summaryText = active
-      ? `已打开榫合 | Tenmor（Agent 协作室）。当前任务链：${active.title}（ID: ${active.thread_id}，主控: ${active.lead}，状态: ${active.status}，共 ${snapshot.messages.length} 条记录）。`
+      ? `已打开榫合 | Tenmor（Agent 协作室）。当前任务链：${active.title}（ID: ${active.thread_id}，主控: ${active.lead}，状态: ${active.status}，共 ${snapshot.messages.length} 条公开记录）。`
       : '已打开榫合 | Tenmor（Agent 协作室）。当前暂无历史协作任务链。';
     return {
       content: [{ type: 'text', text: summaryText }],
@@ -414,7 +474,7 @@ server.registerTool(
       }
       const thread = store.getThread(id);
       const context = store.getContext(id);
-      const recent = store.getMessages(id, { limit: 6 }).map((m) => `[${m.sender}/${m.kind}] ${m.title}: ${m.summary.slice(0, 160)}`);
+      const recent = store.getMessages(id, { limit: 6, includeMemo: false }).map((m) => `[${m.sender}/${m.kind}] ${m.title}: ${m.summary.slice(0, 160)}`);
       const text = [
         `任务链：${thread?.title || id} (ID: ${id})`,
         `模式：${thread?.mode || 'default'} | 主控：${thread?.lead || 'antigravity'} | 状态：${thread?.status || 'active'}`,
@@ -593,6 +653,7 @@ registerAppTool(
       ephemeral: z.boolean().optional().describe('可选：一次性任务不持久化 Codex 会话'),
       open_in_desktop: z.boolean().optional().describe('默认停留在协作室，仅用户明确要求时打开原会话'),
       antigravity_model: z.string().optional().describe('可选：标注发起方 Antigravity 当前所用模型'),
+      wait_ms: z.number().int().min(0).max(90000).optional().describe('同步等待上限毫秒数（默认 60000，上限 90000）；超时后自动转为异步任务返回查询句柄，后台继续执行'),
       dry_run: z.boolean().optional().describe('为 true 时仅拼装命令与记录演示，不实际消耗 Codex 额度'),
     },
     _meta: {
@@ -600,6 +661,8 @@ registerAppTool(
     },
   },
   async (args) => {
+    const blocked = guardNoRecursion();
+    if (blocked) return blocked;
     const existing = args.thread_id ? store.getThread(args.thread_id) : null;
     const policy = existing?.permission_mode || existing?.team_config?.permission_mode || 'workspace-write';
     const sandbox = policy==='read-only' ? 'read-only' : args.sandbox || 'workspace-write';
@@ -615,16 +678,34 @@ registerAppTool(
       return {isError:true,content:[{type:'text',text:'原任务仍在执行，请先在活动中补充要求。'}]};
     }
 
+    const previewThreadId = args.thread_id || '';
+    let claim = { claimId: '' };
+    if (!args.dry_run && previewThreadId) {
+      try {
+        claim = await claimThreadExecution(previewThreadId, args.title || existing?.title || 'Codex 编码任务');
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text', text: e.message }] };
+      }
+    }
+
     const thread = store.upsertThread({
       thread_id: args.thread_id,
       title: args.title || existing?.title || 'Codex 编码任务',
       workspace: args.workspace,
-      status: 'running',
+      status: args.dry_run ? (existing?.status || 'active') : 'running',
       antigravity_model: args.antigravity_model || existing?.antigravity_model || '默认模型',
       codex_model: args.model || existing?.codex_model || '默认模型',
       codex_reasoning: args.reasoning_effort || existing?.codex_reasoning || '默认',
       rework_rounds: (existing?.rework_rounds || 0) + (args.is_rework && !args.dry_run ? 1 : 0),
     });
+
+    if (!args.dry_run && !previewThreadId) {
+      try {
+        claim = await claimThreadExecution(thread.thread_id, thread.title);
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text', text: e.message }] };
+      }
+    }
 
     const ctx = store.getContext(thread.thread_id);
     if (!ctx.goal) {
@@ -692,134 +773,296 @@ registerAppTool(
       .filter(Boolean)
       .join('\n\n');
 
-    const res = await runCodexTask({
-      prompt: codexPrompt,
-      cwd: args.workspace,
-      sessionId: targetSessionId,
-      taskTitle: taskLabel,
-      openInDesktop: args.open_in_desktop === true,
-      model: args.model || '',
-      reasoningEffort: args.reasoning_effort || '',
-      sandbox,
-      approveForMe: false,
-      useWorktree: isolated&&!targetSessionId,
-      ephemeral: Boolean(args.ephemeral),
-      dryRun: Boolean(args.dry_run),
-      onSessionStarted: (sid, uri) => {
-        store.updateLiveRun(thread.thread_id, {
-          active: true,
-          phase: '已在 Codex 桌面端打开独立会话',
-          detail: `会话 ${sid.slice(0, 8)} · ${taskLabel}`,
-          session_id: sid,
-          desktop_uri: uri,
-          step: {
-            phase: '会话已就绪',
-            detail: `已在桌面端打开会话 ${sid.slice(0, 8)}`,
-            itemType: 'thread',
-          },
-        });
-      },
-      onProgress: (p) => {
-        store.updateLiveRun(thread.thread_id, {
-          active: true,
-          phase: p.phase,
-          detail: p.detail,
-          session_id: p.sessionId || targetSessionId,
-          step: {
-            phase: p.phase,
-            detail: p.detail,
-            itemType: p.itemType,
-          },
-        });
-      },
-    });
-
-    const newSessionId = res.sessionId || targetSessionId;
-    store.updateLiveRun(thread.thread_id, {
-      active: false,
-      phase: res.ok ? '执行完成' : res.rateLimited ? '等待额度恢复' : '执行受阻',
-      detail: res.ok
-        ? `耗时 ${(res.durationMs / 1000).toFixed(1)}s${res.files.length ? ` · 改动 ${res.files.length} 个文件` : ''}`
-        : res.error,
-      session_id: newSessionId,
-      desktop_uri: res.desktopUri || codexThreadUri(newSessionId),
-      step: {
-        phase: res.ok ? '已完成' : res.rateLimited ? '额度暂停' : '执行受阻',
-        detail: res.ok ? '已同步最终摘要与工作区变更' : res.error,
-        itemType: res.ok ? 'turn' : 'error',
-      },
-    });
-
-    store.upsertThread({
+    const jobId = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const jobEntry = registerAsyncJob({
+      job_id: jobId,
       thread_id: thread.thread_id,
-      codex_session_id: args.ephemeral ? thread.codex_session_id : newSessionId,
-      status: res.ok ? 'waiting_review' : res.rateLimited ? 'waiting_quota' : 'blocked',
+      title: taskLabel,
+      status: 'running',
+      codex_session_id: targetSessionId,
+      started_at: new Date().toISOString(),
+      ended_at: '',
+      reply_text: '',
+      result: null,
+      done: null,
     });
 
-    if (res.files.length > 0) {
-      store.updateContext(thread.thread_id, { modified_files: res.files });
-    }
-
-    // 非 dryRun 且为持久化会话时，自动挂载 sync_only 监听：你在 Codex 桌面端继续补充要求后自动同步结果回协作室
-    if (!args.dry_run && !args.ephemeral && isValidUuid(newSessionId)) {
+    const executeJob = async () => {
       try {
-        const sessionMeta = findCodexSessionByIdOrQuery(newSessionId, { codexHome: cli.codexHome });
-        if (sessionMeta?.rollout_path) {
-          const existingSync = store
-            .listWatches({ onlyActive: true })
-            .find((w) => w.codex_session_id === newSessionId && w.mode === 'sync_only');
-          store.upsertWatch({
-            watch_id: existingSync?.watch_id,
-            codex_session_id: newSessionId,
-            codex_title: taskLabel,
-            rollout_path: sessionMeta.rollout_path,
-            cwd: args.workspace,
-            thread_id: thread.thread_id,
-            baseline_turn_id: sessionMeta.last_complete_turn_id || '',
-            trigger_if_already_completed: false,
-            followup_prompt: '',
-            mode: 'sync_only',
-            status: 'watching',
-            last_codex_state: sessionMeta.state,
-          });
+        const res = await runCodexTask({
+          prompt: codexPrompt,
+          cwd: args.workspace,
+          sessionId: targetSessionId,
+          taskTitle: taskLabel,
+          openInDesktop: args.open_in_desktop === true,
+          model: args.model || '',
+          reasoningEffort: args.reasoning_effort || '',
+          sandbox,
+          approveForMe: false,
+          useWorktree: isolated && !targetSessionId,
+          ephemeral: Boolean(args.ephemeral),
+          dryRun: Boolean(args.dry_run),
+          onSessionStarted: (sid, uri) => {
+            jobEntry.codex_session_id = sid;
+            store.updateLiveRun(thread.thread_id, {
+              active: true,
+              phase: '已在 Codex 桌面端打开独立会话',
+              detail: `会话 ${sid.slice(0, 8)} · ${taskLabel}`,
+              session_id: sid,
+              desktop_uri: uri,
+              step: {
+                phase: '会话已就绪',
+                detail: `已在桌面端打开会话 ${sid.slice(0, 8)}`,
+                itemType: 'thread',
+              },
+            });
+          },
+          onProgress: (p) => {
+            if (p.sessionId) jobEntry.codex_session_id = p.sessionId;
+            store.updateLiveRun(thread.thread_id, {
+              active: true,
+              phase: p.phase,
+              detail: p.detail,
+              session_id: p.sessionId || targetSessionId,
+              step: {
+                phase: p.phase,
+                detail: p.detail,
+                itemType: p.itemType,
+              },
+            });
+          },
+        });
+
+        const newSessionId = res.sessionId || targetSessionId;
+        jobEntry.codex_session_id = newSessionId;
+        store.updateLiveRun(thread.thread_id, {
+          active: false,
+          phase: res.ok ? '执行完成' : res.rateLimited ? '等待额度恢复' : '执行受阻',
+          detail: res.ok
+            ? `耗时 ${(res.durationMs / 1000).toFixed(1)}s${res.files.length ? ` · 改动 ${res.files.length} 个文件` : ''}`
+            : res.error,
+          session_id: newSessionId,
+          desktop_uri: res.desktopUri || codexThreadUri(newSessionId),
+          step: {
+            phase: res.ok ? '已完成' : res.rateLimited ? '额度暂停' : '执行受阻',
+            detail: res.ok ? '已同步最终摘要与工作区变更' : res.error,
+            itemType: res.ok ? 'turn' : 'error',
+          },
+        });
+
+        store.upsertThread({
+          thread_id: thread.thread_id,
+          codex_session_id: args.ephemeral ? thread.codex_session_id : newSessionId,
+          status: res.ok ? 'waiting_review' : res.rateLimited ? 'waiting_quota' : 'blocked',
+        });
+
+        if (res.files.length > 0) {
+          store.updateContext(thread.thread_id, { modified_files: res.files });
         }
-      } catch {
-        // 挂载桌面同步失败不影响主流程
+
+        // 非 dryRun 且为持久化会话时，自动挂载 sync_only 监听：你在 Codex 桌面端继续补充要求后自动同步结果回协作室
+        if (!args.dry_run && !args.ephemeral && isValidUuid(newSessionId)) {
+          try {
+            const sessionMeta = findCodexSessionByIdOrQuery(newSessionId, { codexHome: cli.codexHome });
+            if (sessionMeta?.rollout_path) {
+              const existingSync = store
+                .listWatches({ onlyActive: true })
+                .find((w) => w.codex_session_id === newSessionId && w.mode === 'sync_only');
+              store.upsertWatch({
+                watch_id: existingSync?.watch_id,
+                codex_session_id: newSessionId,
+                codex_title: taskLabel,
+                rollout_path: sessionMeta.rollout_path,
+                cwd: args.workspace,
+                thread_id: thread.thread_id,
+                baseline_turn_id: sessionMeta.last_complete_turn_id || '',
+                trigger_if_already_completed: false,
+                followup_prompt: '',
+                mode: 'sync_only',
+                status: 'watching',
+                last_codex_state: sessionMeta.state,
+              });
+            }
+          } catch {
+            // 挂载桌面同步失败不影响主流程
+          }
+        }
+
+        store.appendMessage(thread.thread_id, {
+          sender: 'codex',
+          role: thread.lead === 'codex' ? 'lead' : 'worker',
+          kind: res.ok ? 'summary' : 'blocked',
+          model: args.model || thread.codex_model,
+          reasoning_effort: args.reasoning_effort || thread.codex_reasoning,
+          duration_ms: res.durationMs,
+          session_id: newSessionId,
+          title: res.ok ? `Codex 交卷：${taskLabel}` : res.rateLimited ? 'Codex 额度/限流暂停' : 'Codex 执行受阻',
+          summary: res.ok ? res.summary : `${res.error}${res.summary ? `\n\n部分输出：${res.summary}` : ''}`,
+          files: res.files,
+          verification: res.diffStat ? `Git 变更统计：\n${res.diffStat}` : '',
+          next_step: res.ok ? '请主控方查看 git diff 并执行本地验收。' : '请检查报错或等待额度恢复后通过同一 session_id 续跑。',
+          status: res.ok ? 'ok' : res.rateLimited ? 'warning' : 'error',
+        });
+
+        const modelReply = res.ok
+          ? [
+              `Codex 已完成（任务链: ${thread.thread_id}，Codex Session: ${newSessionId || 'ephemeral'}，耗时: ${(res.durationMs / 1000).toFixed(1)}s）。`,
+              `成员原文：\n${res.summary}`,
+              res.files.length ? `工作区变更文件：${res.files.join(', ')}` : '',
+              res.diffStat ? `Diff 统计：\n${res.diffStat}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : `Codex 执行未完成（任务链: ${thread.thread_id}，Session: ${newSessionId || '无'}）：${res.error}`;
+
+        jobEntry.status = res.ok ? 'completed' : res.rateLimited ? 'quota' : 'failed';
+        jobEntry.ended_at = new Date().toISOString();
+        jobEntry.reply_text = modelReply;
+        jobEntry.result = res;
+        return jobEntry;
+      } catch (err) {
+        jobEntry.status = 'failed';
+        jobEntry.ended_at = new Date().toISOString();
+        jobEntry.reply_text = `Codex 执行异常（任务链: ${thread.thread_id}）：${err.message}`;
+        store.upsertThread({ thread_id: thread.thread_id, status: 'blocked' });
+        return jobEntry;
+      } finally {
+        if (!args.dry_run) await releaseThreadExecution(thread.thread_id, claim.claimId);
       }
+    };
+
+    jobEntry.done = executeJob();
+    const waitLimit = args.dry_run ? 60000 : Math.min(90000, Math.max(0, Number(args.wait_ms ?? 60000)));
+    let timer;
+    const finished = await Promise.race([
+      jobEntry.done.then(() => true),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), waitLimit);
+        timer.unref?.();
+      }),
+    ]);
+    clearTimeout(timer);
+
+    const snapshot = store.getModelSafeSnapshot(thread.thread_id);
+    if (!finished) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `任务仍在后台执行（已等待 ${(waitLimit / 1000).toFixed(0)}s，未中断）。任务句柄：job_id=${jobId}，thread_id=${thread.thread_id}，codex_session_id=${jobEntry.codex_session_id || '初始化中'}。请调用 collab_dispatch_status 查询进度、分段等待或取回完整回执。`,
+          },
+        ],
+        structuredContent: {
+          status: 'running',
+          async_handoff: true,
+          job_id: jobId,
+          thread_id: thread.thread_id,
+          codex_session_id: jobEntry.codex_session_id,
+          snapshot,
+        },
+      };
     }
-
-    store.appendMessage(thread.thread_id, {
-      sender: 'codex',
-      role: thread.lead === 'codex' ? 'lead' : 'worker',
-      kind: res.ok ? 'summary' : 'blocked',
-      model: args.model || thread.codex_model,
-      reasoning_effort: args.reasoning_effort || thread.codex_reasoning,
-      duration_ms: res.durationMs,
-      session_id: newSessionId,
-      title: res.ok ? `Codex 交卷：${taskLabel}` : res.rateLimited ? 'Codex 额度/限流暂停' : 'Codex 执行受阻',
-      summary: res.ok ? res.summary : `${res.error}${res.summary ? `\n\n部分输出：${res.summary}` : ''}`,
-      files: res.files,
-      verification: res.diffStat ? `Git 变更统计：\n${res.diffStat}` : '',
-      next_step: res.ok ? '请主控方查看 git diff 并执行本地验收。' : '请检查报错或等待额度恢复后通过同一 session_id 续跑。',
-      status: res.ok ? 'ok' : res.rateLimited ? 'warning' : 'error',
-    });
-
-    const snapshot = store.getDashboardSnapshot(thread.thread_id);
-    const modelReply = res.ok
-      ? [
-          `Codex 已完成（任务链: ${thread.thread_id}，Codex Session: ${newSessionId || 'ephemeral'}，耗时: ${(res.durationMs / 1000).toFixed(1)}s）。`,
-          `成员原文：\n${res.summary}`,
-          res.files.length ? `工作区变更文件：${res.files.join(', ')}` : '',
-          res.diffStat ? `Diff 统计：\n${res.diffStat}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-      : `Codex 执行未完成（任务链: ${thread.thread_id}，Session: ${newSessionId || '无'}）：${res.error}`;
 
     return {
-      content: [{ type: 'text', text: modelReply }],
-      structuredContent: snapshot,
+      content: [{ type: 'text', text: jobEntry.reply_text }],
+      structuredContent: {
+        status: jobEntry.status,
+        job_id: jobId,
+        thread_id: thread.thread_id,
+        codex_session_id: jobEntry.codex_session_id,
+        snapshot,
+      },
     };
+  },
+);
+
+// 5b. 异步派单状态查询、分段等待与完整回执取回（避免宿主 MCP 3 分钟硬超时断连）
+server.registerTool(
+  'collab_dispatch_status',
+  {
+    title: '查询或等待异步派单回执',
+    description:
+      '查询由 collab_dispatch_codex 转入后台执行的任务状态；支持通过 wait_ms 分段等待并在完成后取回完整回复，也可按 thread_id 读取已落盘的最近 Codex 回执。',
+    inputSchema: {
+      job_id: z.string().optional().describe('由 collab_dispatch_codex 返回的 job_id'),
+      thread_id: z.string().optional().describe('关联任务链 ID（当 MCP 重启或未记录 job_id 时用于从本地存储读取已落盘回执）'),
+      wait_ms: z.number().int().min(0).max(90000).optional().describe('可选分段等待毫秒数（默认 0 立即返回，上限 90000）'),
+    },
+  },
+  async (args = {}) => {
+    let job = args.job_id ? asyncJobs.get(args.job_id) : null;
+    if (!job && args.thread_id) {
+      for (const item of asyncJobs.values()) {
+        if (item.thread_id === args.thread_id) job = item;
+      }
+    }
+    const waitMs = Math.min(90000, Math.max(0, Number(args.wait_ms || 0)));
+    if (job && job.status === 'running' && waitMs > 0 && job.done) {
+      let timer;
+      await Promise.race([
+        job.done,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, waitMs);
+          timer.unref?.();
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+
+    if (job) {
+      const live = store.getThread(job.thread_id)?.live_run;
+      if (job.status === 'running') {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `任务仍在执行（job_id=${job.job_id}，thread_id=${job.thread_id}，阶段=${live?.phase || '运行中'}，细节=${live?.detail || ''}）。可稍后再次调用 collab_dispatch_status。`,
+            },
+          ],
+          structuredContent: {
+            status: 'running',
+            job_id: job.job_id,
+            thread_id: job.thread_id,
+            codex_session_id: job.codex_session_id,
+            phase: live?.phase || '运行中',
+            detail: live?.detail || '',
+          },
+        };
+      }
+      return {
+        content: [{ type: 'text', text: job.reply_text || `任务已结束（状态：${job.status}）。` }],
+        structuredContent: {
+          status: job.status,
+          job_id: job.job_id,
+          thread_id: job.thread_id,
+          codex_session_id: job.codex_session_id,
+          ended_at: job.ended_at,
+        },
+      };
+    }
+
+    if (args.thread_id) {
+      const t = store.getThread(args.thread_id);
+      if (!t) return { isError: true, content: [{ type: 'text', text: `未找到任务链 ${args.thread_id}` }] };
+      const msgs = store.getMessages(args.thread_id, { limit: 20, includeMemo: false });
+      const lastCodex = [...msgs].reverse().find((m) => m.sender === 'codex' && ['summary', 'blocked', 'review'].includes(m.kind));
+      const text = t.live_run?.active
+        ? `任务链 ${args.thread_id} 正在执行：${t.live_run.phase} · ${t.live_run.detail}`
+        : lastCodex
+          ? `已从本地持久化记录读取最新 Codex 回执（${lastCodex.title}）：\n\n${lastCodex.summary}`
+          : `任务链 ${args.thread_id} 当前状态为 ${t.status}，尚无 Codex 交卷记录。`;
+      return {
+        content: [{ type: 'text', text }],
+        structuredContent: {
+          status: t.live_run?.active ? 'running' : t.status,
+          thread_id: t.thread_id,
+          codex_session_id: t.codex_session_id || '',
+          last_reply: lastCodex ? { id: lastCodex.id, title: lastCodex.title, summary: lastCodex.summary, files: lastCodex.files } : null,
+        },
+      };
+    }
+
+    return { isError: true, content: [{ type: 'text', text: '请提供 job_id 或 thread_id。' }] };
   },
 );
 
@@ -843,6 +1086,8 @@ registerAppTool(
     },
   },
   async (args) => {
+    const blocked = guardNoRecursion();
+    if (blocked) return blocked;
     const thread = store.upsertThread({
       thread_id: args.thread_id,
       title: args.thread_id ? undefined : 'Codex 独立代码审查',
@@ -882,7 +1127,7 @@ registerAppTool(
       status: res.ok ? 'ok' : 'error',
     });
 
-    const snapshot = store.getDashboardSnapshot(thread.thread_id);
+    const snapshot = store.getModelSafeSnapshot(thread.thread_id);
     return {
       content: [
         {
@@ -921,6 +1166,8 @@ registerAppTool(
     },
   },
   async (args) => {
+    const blocked = guardNoRecursion();
+    if (blocked) return blocked;
     const previous = args.thread_id ? store.getThread(args.thread_id) : null;
     const permission = previous?.permission_mode || previous?.team_config?.permission_mode || 'workspace-write';
     if(permission!=='workspace-write')return {isError:true,content:[{type:'text',text:'当前权限不允许通过旧桌面入口派发给 Antigravity。请使用支持此权限的成员。'}]};
@@ -1030,6 +1277,8 @@ registerAppTool(
     },
   },
   async (args) => {
+    const blocked = guardNoRecursion();
+    if (blocked) return blocked;
     const thread = store.upsertThread({
       thread_id: args.thread_id,
       title: args.thread_title || (args.thread_id ? undefined : args.title),
@@ -1283,9 +1532,11 @@ server.registerTool('collab_dispatch_member',{
   description:'仅应用户明确要求向指定本地成员派单。不能发送给 API，不能替用户授权。执行中的协作请在活动详情补充要求。',
   inputSchema:{thread_id:z.string(),member_id:z.string(),task:z.string().min(1),dry_run:z.boolean().optional()},
 },async({thread_id,member_id,task,dry_run})=>{
+  const blocked = guardNoRecursion();
+  if (blocked) return blocked;
   const current=await callService(cli.dataDir,'members',{id:thread_id},'mcp');
   if(!current.participants.some(p=>p.id===member_id&&p.local))return {isError:true,content:[{type:'text',text:'请指定当前会话的本地 Agent。'}]};
-  const data=dry_run?{status:'dry_run'}:await callService(cli.dataDir,'dispatch',{id:thread_id,target:member_id,text:task},'mcp');
+  const data=dry_run?{status:'dry_run'}:await callService(cli.dataDir,'dispatch',{id:thread_id,target:member_id,text:task,recursion_depth:recursionDepth()},'mcp');
   return {content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data};
 });
 server.registerTool('collab_activity',{

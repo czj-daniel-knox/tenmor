@@ -6,6 +6,9 @@ import {ROOT,check} from '../../shared/io.mjs';
 import {StudioStore,DEFAULT_DATA_DIR} from './store.mjs';
 import {Events} from './events.mjs';
 import {Scheduler} from './scheduler.mjs';
+import {ReviewStore} from './review.mjs';
+import {WorktreeManager} from './worktree.mjs';
+import {APP_VERSION} from '../../shared/version.mjs';
 import {Registry} from '../../adapters/connections.mjs';
 import {Materials} from '../../adapters/api.mjs';
 import {executor} from '../../adapters/execute.mjs';
@@ -13,7 +16,7 @@ import {disposeSessions} from '../../adapters/local.mjs';
 import {CodexWatchManager} from '../../plugin/server/codex-watcher.mjs';
 import {operations} from './operations.mjs';
 
-export const version='2.1.0';
+export const version=APP_VERSION;
 const assets={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/styles.css':'styles.css','/favicon.svg':'favicon.svg','/favicon.png':'favicon.png'};
 function json(res,status,value) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
@@ -29,12 +32,15 @@ async function body(req) {
 }
 export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,registry:custom,background=true,codexHome}={}) {
   const store=new StudioStore(dataDir);
-  const token=randomBytes(32).toString('hex'),events=new Events();
+  const token=randomBytes(32).toString('hex');
+  const pluginToken=randomBytes(32).toString('hex');
+  const mcpToken=randomBytes(32).toString('hex');
+  const events=new Events();
   const registry=custom||new Registry(store,{notify:()=>events.publish('connections','',{connections:registry.list().map(({args,executable,...c})=>c)})});
-  const materials=new Materials(dataDir),watcher=new CodexWatchManager(store,{pollIntervalMs:5000,codexHome});
-  const scheduler=new Scheduler({store,registry,materials,execute:execute||executor(store,registry),publish:events.publish});
+  const materials=new Materials(dataDir),reviews=new ReviewStore(dataDir),worktrees=new WorktreeManager(dataDir),watcher=new CodexWatchManager(store,{pollIntervalMs:5000,codexHome});
+  const scheduler=new Scheduler({store,registry,materials,reviews,worktrees,execute:execute||executor(store,registry),publish:events.publish});
   watcher.relay=(...args)=>scheduler.captureWatch(...args);
-  const invoke=operations({store,registry,scheduler,materials,events,watcher});
+  const invoke=operations({store,registry,scheduler,materials,reviews,worktrees,events,watcher});
   let lastContact=Date.now(),url='';
   const server=http.createServer(async(req,res)=>{
     try {
@@ -52,13 +58,20 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
         const type=({'.svg':'image/svg+xml','.png':'image/png','.html':'text/html','.css':'text/css','.js':'text/javascript'})[ext];
         res.writeHead(200,{'Content-Type':ext==='.png'?type:type+'; charset=utf-8'});res.end(content);return;
       }
-      check(req.headers.authorization==='Bearer '+token,'连接已过期，请重新连接',401);
+      const auth=String(req.headers.authorization||'');
+      const role=auth==='Bearer '+token?'desktop':auth==='Bearer '+pluginToken?'plugin':auth==='Bearer '+mcpToken?'mcp':'';
+      check(role,'连接已过期，请重新连接',401);
       lastContact=Date.now();
-      if(req.method==='GET' && route.pathname==='/api/events') return events.stream(res,req.headers['last-event-id']||route.searchParams.get('after'));
+      if(req.method==='GET' && route.pathname==='/api/events') {
+        check(role!=='mcp','此接口仅提供给用户界面',403);
+        return events.stream(res,req.headers['last-event-id']||route.searchParams.get('after'));
+      }
       check(req.method==='POST'&&route.pathname.startsWith('/api/'),'找不到接口',404);
       const action=route.pathname.slice(5);
       if(action==='ping') return json(res,200,{ok:true,version,pid:process.pid,busy:scheduler.active.size,watching:store.listWatches({onlyActive:true}).length});
-      const client=['plugin','mcp'].includes(req.headers['x-application'])?req.headers['x-application']:'desktop';
+      // 能力令牌强绑定权限上限：mcpToken 不可提权，pluginToken 不可提权到 desktop；主 token 仍兼容 X-Application 降权
+      const headerRole=['plugin','mcp'].includes(req.headers['x-application'])?req.headers['x-application']:'desktop';
+      const client=role==='mcp'?'mcp':role==='plugin'?(headerRole==='mcp'?'mcp':'plugin'):headerRole;
       return json(res,200,await invoke(action,await body(req),client));
     } catch(e) {
       if(!res.headersSent) json(res,e.status||400,{error:e instanceof SyntaxError?'请求格式错误':e.message?.slice(0,1200)||'服务异常'});
@@ -92,7 +105,7 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
       tick();monitor=setInterval(()=>{try {tick();} catch{}},2400);monitor.unref();
     }
   } catch(e){server.close();events.close();throw e;}
-  return {server,url,token,store,events,scheduler,registry,invoke,
+  return {server,url,token,pluginToken,mcpToken,store,events,scheduler,registry,worktrees,invoke,
     get idle(){return events.clients.size===0&&!scheduler.active.size&&!store.listWatches({onlyActive:true}).length?Date.now()-lastContact:0;},
-    close(){clearInterval(monitor);watcher.stop();events.close();disposeSessions();server.closeAllConnections();server.close();}};
+    close(){clearInterval(monitor);scheduler.flushPending();watcher.stop();events.close();disposeSessions();server.closeAllConnections();server.close();}};
 }

@@ -13,7 +13,7 @@ process.env.TMP=process.env.TEMP=path.join(ROOT,'temp');
 process.chdir(ROOT);
 try {
   const service=await listen({dataDir,port});
-  write(path.join(runtime,'service.json'),{pid:process.pid,version,url:service.url,token:service.token});
+  write(path.join(runtime,'service.json'),{pid:process.pid,version,url:service.url,token:service.token,pluginToken:service.pluginToken,mcpToken:service.mcpToken});
   for(const c of service.registry.list()) {
     if(c.builtin&&!c.disabled && (!c.updated_at||Date.now()-Date.parse(c.updated_at)>86400000))
       service.registry.refresh(c.id).catch(()=>{});

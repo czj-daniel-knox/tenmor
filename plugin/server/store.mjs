@@ -294,8 +294,10 @@ export class CollabStore {
     return record;
   }
 
-  getMessages(threadId, {limit=100}={}) {
-    return lines(path.join(this.messagesDir,safeId(threadId)+'.jsonl'),limit);
+  getMessages(threadId, {limit=100,includeMemo=true}={}) {
+    const file = path.join(this.messagesDir,safeId(threadId)+'.jsonl');
+    if (includeMemo) return lines(file,limit);
+    return lines(file,0).filter((m) => m && m.kind !== 'memo').slice(-limit);
   }
 
   _readWatchesMap() {
@@ -401,6 +403,60 @@ export class CollabStore {
       context,
       messages,
       watches,
+    };
+  }
+
+  // 面向模型工具的最小化安全投影：排除个人备忘、rollout 路径与非公开内部字段
+  getModelSafeSnapshot(selectedThreadId = '', { includeArchived = false } = {}) {
+    const threads = this.listThreads({ includeArchived }).map((t) => ({
+      thread_id: t.thread_id,
+      title: t.title,
+      workspace: t.workspace,
+      unassigned: Boolean(t.unassigned),
+      lead: t.lead,
+      status: t.status,
+      updated_at: t.updated_at,
+    }));
+    let active = null;
+    if (selectedThreadId) {
+      active = threads.find((t) => t.thread_id === selectedThreadId) || null;
+      if (!active) {
+        const raw = this.getThread(selectedThreadId);
+        if (raw) {
+          active = {
+            thread_id: raw.thread_id,
+            title: raw.title,
+            workspace: raw.workspace,
+            unassigned: Boolean(raw.unassigned),
+            lead: raw.lead,
+            status: raw.status,
+            updated_at: raw.updated_at,
+          };
+        }
+      }
+    }
+    if (!active && threads.length > 0) active = threads[0];
+    const messages = active
+      ? this.getMessages(active.thread_id, { limit: 20, includeMemo: false }).map((m) => ({
+          id: m.id,
+          timestamp: m.timestamp,
+          sender: m.sender,
+          role: m.role,
+          kind: m.kind,
+          title: m.title,
+          summary: truncateText(m.summary, 600),
+          status: m.status,
+        }))
+      : [];
+    const context = active ? this.getContext(active.thread_id) : null;
+    return {
+      generated_at: new Date().toISOString(),
+      active_thread_id: active ? active.thread_id : '',
+      active_thread: active,
+      thread_count: threads.length,
+      threads: threads.slice(0, 20),
+      context,
+      messages,
     };
   }
 }

@@ -1,12 +1,12 @@
 {
   "name": "tenmor",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "license": "MIT",
   "description": "榫合 Tenmor · Agent 协作室 — Where Agents Work Together. Local-first multi-agent orchestration studio & MCP sidebar.",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "setup": "npm --prefix plugin install && npm --prefix plugin run build:ui",

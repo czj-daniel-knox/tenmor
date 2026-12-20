@@ -3,7 +3,7 @@ import {$,$$,act,B,I,row,h,base,when,shortTime,logo,navWordmark,isUnassigned,wor
 
 export function nav(s) {
  const threads=s.threads.filter(t=>!t.archived);
- const attention=threads.filter(t=>s.attention.has(t.thread_id)||['attention','quota','failed','paused','partial'].includes(t.status));
+ const pendingCount=Math.max((s.pending||[]).length,threads.filter(t=>s.attention.has(t.thread_id)||['attention','quota','failed','paused','partial'].includes(t.status)).length);
  const running=threads.filter(t=>t.status==='running');
  const pinned=threads.filter(t=>t.pinned);
  const item=t=>`<div class="nav-row ${t.thread_id===s.id?'chosen':''}"><button ${act('room',t.thread_id)} class="conversation" title="${h(t.title)}">
@@ -27,7 +27,7 @@ export function nav(s) {
   <div class="quick">
    ${row('new','SquarePen','新建会话','', '<kbd>Ctrl N</kbd>','new')}
    ${row('search','Search','搜索','', '<kbd>Ctrl K</kbd>')}
-   ${row('search','Inbox','待我处理','attention',count(attention.length))}
+   ${row('pending-center','Inbox','待我处理','',count(pendingCount))}
    ${row('search','Activity','进行中','running',count(running.length))}
   </div>
   <div class="scroll nav-list">
@@ -53,8 +53,9 @@ export function header(s) {
 export function toolbar(s) {
  const p=s.lead, c=s.conn(p);
  const can=s.busy;
- const left=s.usage?.[0];
- const icon=left?ring(100-left.used):'';
+ const minLeft=(s.usage||[]).length?Math.min(...s.usage.map(u=>Math.max(0,Math.round(100-u.used)))):null;
+ const icon=minLeft!==null?ring(minLeft):'';
+ const usageTip=(s.usage||[]).map(u=>`${u.provider==='antigravity'?'Antigravity':'Codex'} ${Math.max(0,Math.round(100-u.used))}%`).join(' · ');
  const m=c?.models?.find(x=>x.id===p?.model), effort=effectiveEffort(p,c);
  return `<div class="compose-left">
    ${B('add','Plus','添加文件、技能或引用','','add', '',19)}
@@ -64,7 +65,7 @@ export function toolbar(s) {
    ${strategyButton(s)}
    </div>
    <div class="compose-right">
-   ${s.usage?.length?`<button class="icon-btn meter" ${act('usage')} title="查看 Codex 额度">${icon}</button>`:''}
+   ${s.usage?.length?`<button class="icon-btn meter" ${act('usage')} title="查看多引擎剩余额度（${h(usageTip)}）">${icon}</button>`:''}
    ${modeControl(s)}
    ${can?B('stop','Square','停止本轮','','stop'):''}
    ${B('send','ArrowUp',s.memo?'保存备忘':can?'补充要求':'发送','','send','',19)}
@@ -83,7 +84,7 @@ export function progress(run) {
   const current=run.tasks.find(t=>t.status==='running'||t.status==='attention');
   const waiting=run.status==='attention', active=['running','attention'].includes(run.status),ok=run.status==='completed';
   const duration=elapsed(run.created_at,run.ended_at);
-  const summary=waiting?'待我处理'+(current?' · '+current.name:''):active?(current?'正在协作 · '+current.name+' · '+current.title:'正在协作'):ok?'协作完成':label(run.status);
+  const summary=waiting?'待我处理'+(current?' · '+current.name:''):active?(current?'正在协作 · '+current.name+' · '+current.title:'正在协作'):ok?(run.evidence?.verified?'交付已核验':'协作完成'):label(run.status);
   const meta=pool.length>1?` · ${count}/${pool.length} 项完成`:ok&&duration?' · '+duration:'';
   const steps=work.length?`<div class="plan-steps">${work.slice(0,5).map(t=>`<button type="button" class="plan-step ${h(t.status)}" ${act('task',t.id)}>${I(t.status==='running'?'LoaderCircle':t.status==='completed'?'Check':t.status==='failed'||t.status==='attention'?'TriangleAlert':'Clock',12,t.status==='running'?'spin':'')}<b class="clip">${h(t.name)}</b><span class="clip">${h(t.title)}</span><small>${h(label(t.status))}</small></button>`).join('')}${work.length>5?`<button type="button" class="plan-step more" ${act('show-run',run.id)}><small>另有 ${work.length-5} 项任务，点击查看全部</small></button>`:''}</div>`:'';
   return `<div class="run-block"><button class="run-link ${!ok&&!active?'warn':''}" ${act('show-run',run.id)}>${waiting?I('CircleHelp',15,'warn'):active?I('LoaderCircle',15,'spin'):I(ok?'CircleCheck':'TriangleAlert',15)}

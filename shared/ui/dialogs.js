@@ -58,11 +58,18 @@ import {preferences,settings,connForm,usage,permissions} from './settings.js';
    if(key==='usage'&&!s.usageRequested)s.refreshUsage().catch(s.fail);
  };
  s.refreshUsage=async(force=false)=>{
-   s.usageRequested=true;
-   const result=await s.api('usage',{force});
-   s.usage=result.items;
+   s.usageRequested=true;s.usageLoading=true;
    if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
-   if(s.modal==='usage')s.a.usage();s.compose();
+   if(s.modal==='usage')s.dialog('usage','用量与额度',usage(s),{keep:true});
+   try{
+     const result=await s.api('usage',{force});
+     s.usage=result.items;
+   }finally{
+     s.usageLoading=false;
+     if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
+     if(s.modal==='usage')s.dialog('usage','用量与额度',usage(s),{keep:true});
+     s.compose();
+   }
  };
  s.showMembers=()=>{
    s.dialog('members','本次会话成员',`<div class="member-list">${s.members.map(p=>{
@@ -92,7 +99,7 @@ import {preferences,settings,connForm,usage,permissions} from './settings.js';
       const active=m.id===p?.model,hasLevels=!!m.levels?.length;
       return `<button type="button" class="model-item ${active?'active-model':''}" ${act('model-item',i)} data-idx="${i}" title="${h(m.id)}">${avatar(c.kind,17)}<span class="clip grow">${h(m.name||m.id)}</span>${active&&curEffort?'<small class="cur-effort">'+h(effortLabel(m,curEffort))+'</small>':''}${checked(active)}${hasLevels?arrow:''}</button>`;
     }).join('')||'<p class="hint">没有可用模型，请先在设置中检测连接。</p>'}</div>
-    ${row('connections','SlidersHorizontal','管理连接')+(!isDefault&&c.kind==='codex'?row('usage','Activity','查看用量'):'')}`;
+    ${row('connections','SlidersHorizontal','管理连接')+(!isDefault&&['codex','antigravity'].includes(c.kind)?row('usage','Activity','查看剩余额度'):'')}`;
    const menu=s.pop(el,listHtml,'model-pop','models');
    s.picking={p,c,isDefault,anchorEl:el,mainEl:menu,subEl:null,hoverIdx:-1,hideTimer:null,narrowMode:false,listHtml};
    s.bindModelMenuEvents();

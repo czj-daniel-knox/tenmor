@@ -1,0 +1,144 @@
+import path from 'node:path';
+import { uid, now, check, validId, read, write } from '../../shared/io.mjs';
+
+// Diff 行级批注管理：支持单行/多行批注、基线追踪、状态流转与定向返工组装
+
+const VALID_STATUS = new Set(['open', 'sent', 'responded', 'resolved']);
+const VALID_SIDE = new Set(['new', 'old', 'context']);
+
+export class ReviewStore {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+  }
+
+  file(threadId) {
+    return path.join(this.dataDir, 'runs', validId(threadId), 'annotations.json');
+  }
+
+  list(threadId) {
+    return read(this.file(threadId), []);
+  }
+
+  add(threadId, input = {}) {
+    validId(threadId);
+    const file = String(input.file || '').trim().replace(/\\/g, '/');
+    check(file && file.length <= 500 && !file.includes('..'), '批注文件路径无效');
+    const comment = String(input.comment || '').trim();
+    check(comment && comment.length <= 8000, '请输入 1 到 8000 个字符的批注内容');
+    const start = Math.max(1, Math.min(1e7, Number(input.start_line) || 1));
+    const end = Math.max(start, Math.min(1e7, Number(input.end_line) || start));
+    const side = VALID_SIDE.has(input.side) ? input.side : 'new';
+    const item = {
+      id: uid('ann'),
+      thread_id: threadId,
+      file,
+      side,
+      start_line: start,
+      end_line: end,
+      snippet: String(input.snippet || '').slice(0, 2400),
+      comment,
+      base_head: String(input.base_head || '').slice(0, 64),
+      worktree_id: String(input.worktree_id || '').slice(0, 64),
+      target_member_id: String(input.target_member_id || '').slice(0, 64),
+      source_task_id: String(input.source_task_id || '').slice(0, 64),
+      rework_run_id: '',
+      status: 'open',
+      created_at: now(),
+      updated_at: now(),
+    };
+    const items = this.list(threadId);
+    items.push(item);
+    write(this.file(threadId), items.slice(-300));
+    return item;
+  }
+
+  update(threadId, annId, patch = {}) {
+    validId(threadId);
+    const items = this.list(threadId);
+    const item = check(items.find((x) => x.id === annId), '批注不存在', 404);
+    if (patch.comment !== undefined) {
+      const comment = String(patch.comment || '').trim();
+      check(comment && comment.length <= 8000, '批注内容不能为空或过长');
+      item.comment = comment;
+    }
+    if (patch.status !== undefined) {
+      check(VALID_STATUS.has(patch.status), '批注状态无效');
+      item.status = patch.status;
+    }
+    if (patch.rework_run_id !== undefined) item.rework_run_id = String(patch.rework_run_id || '');
+    if (patch.target_member_id !== undefined) item.target_member_id = String(patch.target_member_id || '');
+    item.updated_at = now();
+    write(this.file(threadId), items);
+    return item;
+  }
+
+  remove(threadId, annId) {
+    validId(threadId);
+    const items = this.list(threadId);
+    const next = items.filter((x) => x.id !== annId);
+    write(this.file(threadId), next);
+    return { ok: true, count: next.length };
+  }
+
+  markSent(threadId, ids = [], { runId = '', targetMemberId = '' } = {}) {
+    validId(threadId);
+    const set = new Set(ids);
+    const items = this.list(threadId);
+    const ts = now();
+    for (const item of items) {
+      if (!set.has(item.id)) continue;
+      item.status = 'sent';
+      item.rework_run_id = runId || item.rework_run_id;
+      if (targetMemberId) item.target_member_id = targetMemberId;
+      item.updated_at = ts;
+    }
+    write(this.file(threadId), items);
+    return items.filter((x) => set.has(x.id));
+  }
+
+  markRespondedByRun(threadId, runId) {
+    if (!runId) return;
+    const items = this.list(threadId);
+    let dirty = false;
+    const ts = now();
+    for (const item of items) {
+      if (item.rework_run_id === runId && item.status === 'sent') {
+        item.status = 'responded';
+        item.updated_at = ts;
+        dirty = true;
+      }
+    }
+    if (dirty) write(this.file(threadId), items);
+  }
+}
+
+/**
+ * 将多条行级批注组装为结构化、带精确锚点的返工指令。
+ */
+export function formatReviewBatchPrompt(annotations = [], { extraNote = '', currentHead = '' } = {}) {
+  const grouped = new Map();
+  for (const a of annotations) {
+    if (!grouped.has(a.file)) grouped.set(a.file, []);
+    grouped.get(a.file).push(a);
+  }
+  const blocks = [
+    '请依据以下逐行代码审阅批注完成修订，逐条回应并自跑相关验证：',
+  ];
+  if (extraNote && extraNote.trim()) {
+    blocks.push(`整体补充说明：\n${extraNote.trim()}`);
+  }
+  let idx = 1;
+  for (const [file, list] of grouped) {
+    const lines = [`### 文件：${file}`];
+    for (const item of list) {
+      const span = item.start_line === item.end_line ? `L${item.start_line}` : `L${item.start_line}-L${item.end_line}`;
+      const stale = currentHead && item.base_head && currentHead !== item.base_head ? '（注意：批注创建后 HEAD 已变更，请先核对上下文行）' : '';
+      lines.push(`${idx++}. [${file}:${span}]${stale}\n   意见：${item.comment}`);
+      if (item.snippet) {
+        lines.push(`   锚定片段：\n\`\`\`\n${item.snippet}\n\`\`\``);
+      }
+    }
+    blocks.push(lines.join('\n'));
+  }
+  return blocks.join('\n\n');
+}

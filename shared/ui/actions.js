@@ -65,10 +65,51 @@ export function mountActions(s) {
  };
  s.search=async filter=>{
    const names={attention:'待我处理',running:'进行中',archive:'已归档'};
-   s.listDialog('search',names[filter]||'搜索会话','搜索会话标题或项目',q=>s.threads.filter(t=>!!t.archived===(filter==='archive')&&
-    (filter==='attention'?s.attention.has(t.thread_id)||['attention','quota','failed','partial','paused'].includes(t.status):filter==='running'?t.status==='running':true)&&
-    (t.title+' '+t.workspace).toLowerCase().includes(q))
-    .map(t=>row(t.archived?'restore-room':'room',t.archived?'ArchiveRestore':'MessageSquare',t.title,t.thread_id,'<small>'+h(t.archived?'恢复':when(t.updated_at))+'</small>')).join(''));
+   if(filter){
+     s.listDialog('search',names[filter]||'搜索会话','搜索会话标题或项目',q=>s.threads.filter(t=>!!t.archived===(filter==='archive')&&
+      (filter==='attention'?s.attention.has(t.thread_id)||['attention','quota','failed','partial','paused'].includes(t.status):filter==='running'?t.status==='running':true)&&
+      (t.title+' '+t.workspace).toLowerCase().includes(q))
+      .map(t=>row(t.archived?'restore-room':'room',t.archived?'ArchiveRestore':'MessageSquare',t.title,t.thread_id,'<small>'+h(t.archived?'恢复':when(t.updated_at))+'</small>')).join(''));
+     return;
+   }
+   // Ctrl+K 快速定位面板：跨会话待处理 + 会话 + 当前成员 + 高频操作
+   s.api('pending.list').then(list=>{s.pending=list;}).catch(()=>{});
+   const quickCmds=[
+     {id:'create-unassigned',icon:'Inbox',name:'新建无项目归属会话',keys:'new unassigned 自由 闲聊'},
+     {id:'diff',icon:'FileDiff',name:'查看工作区变更与 Diff 批注',keys:'diff git review 变更 批注'},
+     {id:'tab-context',icon:'BookOpen',name:'打开共享状态卡与项目规则',keys:'context rules agents 状态卡 规则'},
+     {id:'members',icon:'Users',name:'管理本次会话成员与主 Agent',keys:'members lead 成员 主控'},
+     {id:'usage',icon:'Activity',name:'查看多引擎剩余额度',keys:'usage quota 额度 用量'},
+     {id:'settings',icon:'Settings',name:'打开协作室设置',keys:'settings config 设置'},
+   ];
+   s.listDialog('search','快速定位与操作','搜索会话、待处理项、成员或操作…',q=>{
+     const parts=[];
+     const pend=(s.pending||[]).filter(p=>(p.thread_title+' '+p.task_title+' '+p.member_name+' '+p.detail).toLowerCase().includes(q));
+     if(pend.length){
+       parts.push('<div class="palette-group">待我处理</div>'+pend.slice(0,5).map(p=>`<button type="button" class="pending-card" ${act('jump-task',p.thread_id+':'+p.task_id)}>${avatar(p.member_kind,22)}<div class="grow"><strong>${h(p.thread_title)} · ${h(p.member_name)}</strong><small>${h(p.task_title)}${p.detail?' — '+h(p.detail):''}</small></div><small class="warn">${h(label(p.status))}</small></button>`).join(''));
+     }
+     const rooms=s.threads.filter(t=>!t.archived&&(t.title+' '+t.workspace).toLowerCase().includes(q)).slice(0,8);
+     if(rooms.length){
+       parts.push('<div class="palette-group">最近会话</div>'+rooms.map(t=>row('room','MessageSquare',t.title,t.thread_id,'<small>'+h(when(t.updated_at))+'</small>')).join(''));
+     }
+     const mems=s.members.filter(m=>m.name.toLowerCase().includes(q));
+     if(mems.length&&q){
+       parts.push('<div class="palette-group">当前会话成员（点击 @ 提及）</div>'+mems.map(m=>`<button type="button" class="row" ${act('mention',m.id)}>${avatar(m.kind,19)}<span class="grow clip">@${h(m.name)}</span><small>${m.kind==='api'?'API 顾问':'本地'}</small></button>`).join(''));
+     }
+     const cmds=quickCmds.filter(c=>(c.name+' '+c.keys).toLowerCase().includes(q));
+     if(cmds.length){
+       parts.push('<div class="palette-group">快捷操作</div>'+cmds.map(c=>row(c.id,c.icon,c.name)).join(''));
+     }
+     return parts.join('');
+   });
+ };
+ s.showPendingCenter=async()=>{
+   const list=await s.api('pending.list').catch(()=>s.pending||[]);
+   s.pending=list;s.drawNav();
+   const body=list.length
+     ? list.map(p=>`<button type="button" class="pending-card" ${act('jump-task',p.thread_id+':'+p.task_id)}>${avatar(p.member_kind,24)}<div class="grow"><div class="pending-card-head"><strong>${h(p.thread_title)}</strong><span class="member-chip">${h(p.member_name)}</span><span class="status-pill ${h(p.status)}">${h(label(p.status))}</span></div><small>${h(p.task_title)}</small>${p.detail?`<small class="warn">${h(p.detail)}</small>`:''}</div><small>${h(when(p.updated_at))}</small></button>`).join('')
+     : empty('CircleCheck','所有协作项均已处理','当有权限审批、材料确认、受阻或限流项时，会集中显示在这里。');
+   s.dialog('pending-center','待我处理中心',body);
  };
  s.patch=async (id,fields)=>{
    const r=await s.api('patch',{id,...fields});s.refreshThreads(r);
@@ -92,7 +133,7 @@ export function mountActions(s) {
    await s.create(unassigned?'':workspace,{unassigned});
  };
  Object.assign(s.a,{
-  reconnect:()=>location.reload(),nav:()=>{s.navOpen=!s.navOpen;if(!s.small)s.save('nav',s.navOpen);s.layout();},
+  reconnect:()=>location.reload(),nav:()=>{s.navOpen=!s.navOpen;if(s.navOpen&&innerWidth<1140&&s.panel&&!s.small)s.panel='';if(!s.small)s.save('nav',s.navOpen);s.layout();},
   'workspace-menu':async(_,el)=>{
     s.workspaces=await s.api('workspaces');
     const appWs=s.config?.app_workspace||'';
@@ -118,6 +159,14 @@ export function mountActions(s) {
   },
   'create-unassigned':()=>s.create('',{unassigned:true}),
   create:p=>s.create(p),pick:async()=>{const v=await s.api('pick');if(v.path)await s.create(v.path);},
+  'pending-center':()=>s.showPendingCenter(),
+  'tab-context':()=>{s.closeAll();s.showPanel('context');},
+  'jump-task':async v=>{
+    const [tid,taskId]=String(v||'').split(':');
+    s.closeAll();
+    if(tid&&tid!==s.id)await s.open(tid);
+    if(taskId)s.showPanel('activity',taskId);
+  },
   group:key=>{if(s.closed.has(key))s.closed.delete(key);else s.closed.add(key);s.drawNav();},
   room:id=>s.open(id),search:v=>s.search(v),
   'thread-menu':(id,el)=>{
@@ -229,6 +278,7 @@ export function mountActions(s) {
      if(e.shiftKey&&e.target===focus[0]||!e.shiftKey&&e.target===focus.at(-1)){e.preventDefault();(e.shiftKey?focus.at(-1):focus[0])?.focus();}
     }
     if(k==='enter'&&!e.shiftKey){
+     if(e.target.id==='ann-text'&&ctrl){e.preventDefault();await s.a['ann-save']();return;}
      if(e.target.id==='query'){e.preventDefault();$('#results button')?.click();}
      if((e.target===input||e.target.id==='task-input')&&(ctrl||s.config.enter_send)){
        e.preventDefault();await s.send(e.target.id==='task-input');

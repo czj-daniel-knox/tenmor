@@ -181,7 +181,7 @@ test('权限在请求前生效，不能强制限制的连接不得继续在原�
  assert.equal(calls[0].permission,'read-only');
  store.patch(id,{permission_mode:'worktree'});
  await assert.rejects(s.send(id,{text:'@Pi 验证'}),/工作树/);
- assert.throws(()=>choose({member:a,connection:catalog[0],permission:'worktree'}),/工作树/);
+ assert.throws(()=>choose({member:{...a,driver:'desktop'},connection:catalog[0],permission:'worktree'}),/工作树/);
  assert.throws(()=>choose({member:{...b,driver:'cli',session_id:'prev'},connection:catalog[1],permission:'worktree'}),/工作树/);
 });
 test('等待主控核验的整体插话允许修改和撤回，合并到待执行核验，不再启动一轮',async()=>{

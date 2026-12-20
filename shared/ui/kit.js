@@ -43,7 +43,10 @@ export function isUnassigned(s,thread=s?.thread) {
   if(!thread) return true;
   if(typeof thread.unassigned==='boolean') return thread.unassigned;
   const appWs=s?.config?.app_workspace;
-  return !!appWs && samePath(thread.workspace,appWs);
+  if(!appWs||!thread.workspace) return false;
+  if(samePath(thread.workspace,appWs)) return true;
+  const norm=p=>String(p).replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
+  return norm(thread.workspace).startsWith(norm(appWs)+'/rooms/');
 }
 export function workspaceLabel(s,thread=s?.thread) {
   return isUnassigned(s,thread)?'无项目归属':base(thread?.workspace||s?.config?.default_workspace);

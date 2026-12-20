@@ -12,6 +12,12 @@ export const DEFAULT_STUDIO_CONFIG={
 const local = c=>c.kind!=='api' && !c.disabled;
 const key=name=>name.normalize('NFKC').toLowerCase();
 export const sameWorkspacePath=(a,b)=>!!a&&!!b&&path.resolve(a).replace(/[\\/]+$/,'').toLowerCase()===path.resolve(b).replace(/[\\/]+$/,'').toLowerCase();
+export function isUnderWorkspace(parent,child){
+  if(!parent||!child)return false;
+  const p=path.resolve(parent).replace(/[\\/]+$/,'').toLowerCase();
+  const c=path.resolve(child).replace(/[\\/]+$/,'').toLowerCase();
+  return c===p||c.startsWith(p+path.sep);
+}
 const defaultLevel=option=>option?.levels?.length?(option.defaultLevel&&option.levels.includes(option.defaultLevel)?option.defaultLevel:option.levels[0]):'';
 export function selection(c, model, effort) {
   if(!model) {check(!effort,'请先选择模型');return {model:'',effort:''};}
@@ -84,8 +90,17 @@ export class StudioStore extends CollabStore {
       return write(this.configFile,cfg);
     });
   }
+  roomWorkspace(threadId) {
+    const dir=path.join(this.defaultWorkspace,'rooms',validId(threadId));
+    fs.mkdirSync(dir,{recursive:true});
+    return dir;
+  }
+  isUnassignedWorkspace(dir) {
+    if(!dir)return true;
+    return sameWorkspacePath(dir,this.defaultWorkspace)||isUnderWorkspace(path.join(this.defaultWorkspace,'rooms'),dir);
+  }
   rememberWorkspace(dir) {
-    if(!dir||sameWorkspacePath(dir,this.defaultWorkspace)) return;
+    if(!dir||this.isUnassignedWorkspace(dir)) return;
     const recent=this.getStudioConfig().recent_workspaces;
     this.updateStudioConfig({recent_workspaces:[dir,...recent.filter(w=>w.toLowerCase()!==dir.toLowerCase())]});
   }
@@ -104,10 +119,12 @@ export class StudioStore extends CollabStore {
   }
   createConversation(input,catalog) {
     const cfg=this.getStudioConfig();
+    const threadId=uid('room');
     const forceUnassigned=input.unassigned===true||input.workspace===null||input.workspace==='';
-    const workspace=forceUnassigned?directory(this.defaultWorkspace):directory(input.workspace||cfg.default_workspace);
-    const unassigned=forceUnassigned?true:(typeof input.unassigned==='boolean'?input.unassigned:sameWorkspacePath(workspace,this.defaultWorkspace));
-    const t={title:String(input.title||'新会话').trim().slice(0,100),workspace,unassigned,thread_id:uid('room'),status:'idle',
+    const rawTarget=forceUnassigned?'':(input.workspace||cfg.default_workspace);
+    const unassigned=forceUnassigned?true:(typeof input.unassigned==='boolean'?input.unassigned:this.isUnassignedWorkspace(rawTarget));
+    const workspace=unassigned?this.roomWorkspace(threadId):directory(rawTarget);
+    const t={title:String(input.title||'新会话').trim().slice(0,100),workspace,unassigned,thread_id:threadId,status:'idle',
       created_at:now(),updated_at:now(),archived:false,pinned:false};
     initialise(t,catalog,cfg,false);
     locked(this.threadsFile,()=>this._writeThreadsMap({...this._readThreadsMap(),[t.thread_id]:t}));
@@ -124,20 +141,29 @@ export class StudioStore extends CollabStore {
       return t;
     });
   }
-  patch(id,input) {
+  patch(id,input,{hasHistory=false}={}) {
     let remember='';
     const updated=this.change(id,t=>{
       if(strategies.some(([key])=>key===input.strategy))t.strategy=input.strategy;
       if(input.title?.trim()) t.title=input.title.trim().slice(0,100);
       if(['read-only','workspace-write','worktree'].includes(input.permission_mode)) t.permission_mode=input.permission_mode;
-      if(input.unassigned===true||input.workspace===null||input.workspace==='') {
-        t.workspace=directory(this.defaultWorkspace);
-        t.unassigned=true;
-      } else if(typeof input.workspace==='string'&&input.workspace.trim()) {
-        const nextDir=directory(input.workspace);
-        t.workspace=nextDir;
-        t.unassigned=sameWorkspacePath(nextDir,this.defaultWorkspace);
-        if(!t.unassigned) remember=nextDir;
+      const changingWorkspace=input.unassigned!==undefined||input.workspace!==undefined;
+      if(changingWorkspace) {
+        const hasSession=(t.participants||[]).some(p=>!!p.session_id);
+        const wantUnassigned=input.unassigned===true||input.workspace===null||input.workspace==='';
+        const nextDir=wantUnassigned?this.roomWorkspace(t.thread_id):(typeof input.workspace==='string'&&input.workspace.trim()?directory(input.workspace):t.workspace);
+        const actuallyMoved=!sameWorkspacePath(nextDir,t.workspace)||Boolean(t.unassigned)!==wantUnassigned;
+        if(actuallyMoved&&(hasSession||hasHistory)){
+          check(false,'已有对话历史或底层会话时不能静默切换项目，请新建会话或先重置成员会话',409);
+        }
+        if(wantUnassigned) {
+          t.workspace=nextDir;
+          t.unassigned=true;
+        } else if(typeof input.workspace==='string'&&input.workspace.trim()) {
+          t.workspace=nextDir;
+          t.unassigned=this.isUnassignedWorkspace(nextDir);
+          if(!t.unassigned) remember=nextDir;
+        }
       }
       for(const k of ['archived','pinned']) if(typeof input[k]==='boolean') t[k]=input[k];
     });
@@ -184,7 +210,7 @@ export class StudioStore extends CollabStore {
       }
     });
   }
-  bind(id,pid,{session_id,driver,isolated}) {
+  bind(id,pid,{session_id,driver,isolated,worktree_id,worktree_path}) {
     return this.change(id,t=>{
       const p=t.participants.find(v=>v.id===pid);
       if(!p) return;
@@ -195,6 +221,8 @@ export class StudioStore extends CollabStore {
       }
       if(driver) p.driver=driver;
       if(isolated!==undefined)p.isolated=!!isolated;
+      if(worktree_id!==undefined)p.worktree_id=worktree_id;
+      if(worktree_path!==undefined)p.worktree_path=worktree_path;
     },false);
   }
   finishRound(id,status='idle') {
