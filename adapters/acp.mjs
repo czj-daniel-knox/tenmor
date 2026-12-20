@@ -25,6 +25,8 @@ async function connect(w,{cwd,member,connection},probe=false) {
   } catch(e) {
     if(e.code===-32000 || /auth required|unauthenticated|login required|sign in|log in|not authenticated|credentials|需要登录/i.test(e.message))
       throw Object.assign(new Error(connection.kind==='antigravity'?'请先在设置中登录 Antigravity CLI':'请先在本地完成此 Agent 的登录'),{login:true});
+    if(id&&(load||resume)&&/not.?found|unknown session|expired|corrupt|invalid session|不存在/i.test(e.message||''))
+      throw Object.assign(new Error('原 ACP 底层会话已过期或损坏，请在成员操作中「新建底层会话」后重试（未自动重跑）'),{code:'session_corrupt',recoverable:true,cause:e});
     throw e;
   }
   s.sessionId=check(s.sessionId||(id && (load||resume)?id:''),'ACP 没有返回会话 ID');

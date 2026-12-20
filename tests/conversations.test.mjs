@@ -75,13 +75,15 @@ test('损坏的索引不能在写入时被覆盖',()=>{
   assert.throws(()=>s.upsertThread({title:'试写'}));
   assert.equal(fs.readFileSync(f,'utf8'),'{ "old":');
 });
-test('支持无项目归属会话默认落入应用 workspace 且支持原地切换项目归属',()=>{
+test('支持无项目归属会话按房间物理隔离落入 workspace/rooms 且支持空白原地切换项目归属',()=>{
   const d=tmp(), proj=path.join(d,'my-project');
   fs.mkdirSync(proj,{recursive:true});
   const s=new StudioStore(d);
   const t=s.createConversation({title:'闲聊',unassigned:true},catalog);
+  const t2=s.createConversation({title:'闲聊2',unassigned:true},catalog);
   assert.equal(t.unassigned,true);
-  assert.equal(path.resolve(t.workspace),path.resolve(s.defaultWorkspace));
+  assert.equal(path.resolve(t.workspace),path.resolve(path.join(s.defaultWorkspace,'rooms',t.thread_id)));
+  assert.notEqual(path.resolve(t.workspace),path.resolve(t2.workspace));
   assert.equal(s.getStudioConfig().app_workspace,s.defaultWorkspace);
   assert.equal(s.getStudioConfig().recent_workspaces.length,0);
   const moved=s.patch(t.thread_id,{workspace:proj,unassigned:false});
@@ -90,5 +92,5 @@ test('支持无项目归属会话默认落入应用 workspace 且支持原地切
   assert.equal(s.getStudioConfig().recent_workspaces.length,1);
   const back=s.patch(t.thread_id,{unassigned:true});
   assert.equal(back.unassigned,true);
-  assert.equal(path.resolve(back.workspace),path.resolve(s.defaultWorkspace));
+  assert.equal(path.resolve(back.workspace),path.resolve(path.join(s.defaultWorkspace,'rooms',t.thread_id)));
 });

@@ -1,4 +1,5 @@
 import {usageOf} from '../../adapters/usage.mjs';
+import {codexMcpDisableCliArgs,managedWorkerEnv} from '../../adapters/mcp-guard.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -182,7 +183,20 @@ function resolveNpmCodexScript(cmdPath) {
   return '';
 }
 
-export function findCodexBinary() {
+let cachedCodexBin = { at: 0, value: null };
+export function clearCodexBinaryCache() {
+  cachedCodexBin = { at: 0, value: null };
+}
+
+export function findCodexBinary({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && cachedCodexBin.value && now - cachedCodexBin.at < 30000) {
+    return cachedCodexBin.value;
+  }
+  const cache = (val) => {
+    cachedCodexBin = { at: Date.now(), value: val };
+    return val;
+  };
   // 1. 优先查 PATH 中的 codex（Windows 下优先 .exe，若是 npm .cmd 则直接解析底层 codex.js 规避 cmd.exe 拆参数）
   const probe = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', ['codex'], {
     encoding: 'utf8',
@@ -199,9 +213,9 @@ export function findCodexBinary() {
     if (picked) {
       const npmJs = resolveNpmCodexScript(picked);
       if (npmJs) {
-        return { found: true, command: process.execPath, prefixArgs: [npmJs], via: 'NpmNodeScript' };
+        return cache({ found: true, command: process.execPath, prefixArgs: [npmJs], via: 'NpmNodeScript' });
       }
-      return { found: true, command: picked, prefixArgs: [], via: 'PATH' };
+      return cache({ found: true, command: picked, prefixArgs: [], via: 'PATH' });
     }
   }
 
@@ -216,14 +230,14 @@ export function findCodexBinary() {
         .map((d) => path.join(binRoot, d.name, 'codex.exe'))
         .filter((p) => fs.existsSync(p));
       if (subdirs.length > 0) {
-        return { found: true, command: subdirs[0], prefixArgs: [], via: 'CodexDesktopBin' };
+        return cache({ found: true, command: subdirs[0], prefixArgs: [], via: 'CodexDesktopBin' });
       }
     }
   } catch {
     // 忽略目录访问异常
   }
 
-  return { found: false, command: 'codex', prefixArgs: [], via: 'missing' };
+  return cache({ found: false, command: 'codex', prefixArgs: [], via: 'missing' });
 }
 
 export function buildCodexExecArgs({
@@ -240,13 +254,17 @@ export function buildCodexExecArgs({
   outputFile = '',
   useStdin = true,
   threadSource = 'vscode',
+  disableCollabMcp = true,
+  codexHome = '',
 }) {
   const args = ['exec'];
   const isResume = Boolean(sessionId && sessionId.trim());
   const promptArg = useStdin ? '-' : prompt;
+  const mcpArgs = disableCollabMcp ? codexMcpDisableCliArgs(codexHome) : [];
 
   if (isResume) {
     args.push('resume','-c','sandbox_mode="'+(sandbox==='read-only'?'read-only':'workspace-write')+'"');
+    if (mcpArgs.length) args.push(...mcpArgs);
     if (model) args.push('-m', model);
     if (reasoningEffort) args.push('-c', `model_reasoning_effort=${reasoningEffort}`);
     if (useWorktree) args.push('--worktree');
@@ -259,6 +277,7 @@ export function buildCodexExecArgs({
   }
 
   if (cwd) args.push('-C', cwd);
+  if (mcpArgs.length) args.push(...mcpArgs);
   if (model) args.push('-m', model);
   if (reasoningEffort) args.push('-c', `model_reasoning_effort=${reasoningEffort}`);
   // 严格最小权限：仅允许 read-only 或 workspace-write，绝不启用 danger-full-access 或 bypass
@@ -275,8 +294,9 @@ export function buildCodexExecArgs({
   return args;
 }
 
-export function buildCodexReviewArgs({ prompt = '', model = '', reasoningEffort = '' }) {
+export function buildCodexReviewArgs({ prompt = '', model = '', reasoningEffort = '', disableCollabMcp = true, codexHome = '' }) {
   const args = ['review'];
+  if (disableCollabMcp) args.push(...codexMcpDisableCliArgs(codexHome));
   if (model) args.push('-m', model);
   if (reasoningEffort) args.push('-c', `model_reasoning_effort=${reasoningEffort}`);
   if (prompt) args.push(prompt);
@@ -413,7 +433,7 @@ function spawnCommand(command, args, { cwd, signal, timeoutMs = 15 * 60 * 1000, 
       cwd: cwd || undefined,
       shell: isCmd,
       windowsHide: true,
-      env: process.env,
+      env: managedWorkerEnv(process.env),
     });
 
     if (stdinText !== null && stdinText !== undefined && child.stdin) {

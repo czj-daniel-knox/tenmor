@@ -60,8 +60,9 @@ test('两端共用同一会话，SSE 按序号补发，活动增量不包含主�
 });
 test('未选中的用户目录、可执行程序与越界文件不通过只读附件接口',async t=>{
   const {api,dir}=await start(t);
-  const {thread_id:id}=await api('create');
-  fs.writeFileSync(path.join(dir,'workspace','ok.txt'),'选中');
+  const created=await api('create');
+  const id=created.thread_id;
+  fs.writeFileSync(path.join(created.workspace,'ok.txt'),'选中');
   const meta=await api('attach',{id,relative:'ok.txt'});
   assert.equal((await api('preview',{id,attachment:meta.id})).text,'选中');
   await assert.rejects(api('attach',{id,relative:'../threads.json'}));

@@ -1,16 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {check,validId,ROOT,read,write} from '../../shared/io.mjs';
-import {listKnownWorkspaces,listWorkspaceFiles,getWorkspaceDiff,listLocalSkills} from './workspace-index.mjs';
-import {dropSession,readUsage} from '../../adapters/local.mjs';
+import {listKnownWorkspaces,listWorkspaceFilesAsync,getWorkspaceDiffAsync,listLocalSkills,detectProjectRules} from './workspace-index.mjs';
+import {dropSession,readUsage,readAntigravityUsage} from '../../adapters/local.mjs';
+import {isManagedWorker} from '../../adapters/mcp-guard.mjs';
+import {formatReviewBatchPrompt} from './review.mjs';
+import {APP_VERSION} from '../../shared/version.mjs';
 import {openCodexDesktopThread,queueCodexFollowup} from '../../plugin/server/runners.mjs';
 import {listCodexSessions,findCodexSessionByIdOrQuery} from '../../plugin/server/codex-watcher.mjs';
 import {pickFolder,attachedFile,openProject,showFolder,showApp,storage,previewReference} from './desktop.mjs';
 import {directory} from './conversations.mjs';
 
 const pluginOps=new Set(('bootstrap room draft.save draft.get messages poll usage watch.list watch.add watch.cancel watch.check watch.send codex.open codex.sessions '+
-  'create patch bookmark reference member members send stop edit resend retry answer detail context preview attach files skills workspaces pick diff file.open desktop').split(' '));
-const restricted=new Set(['members','dispatch','status','watch.checkReport']);
+  'create patch bookmark reference member members send stop edit resend retry answer detail context preview attach files skills workspaces pick diff file.open desktop '+
+  'review.list review.add review.update review.remove review.send pending.list handoff.prepare rules worktree.list worktree.patch worktree.preview worktree.apply worktree.remove').split(' '));
+const restricted=new Set(['members','dispatch','status','watch.checkReport','mcp.claim','mcp.release']);
 const showConnections=(reg,client)=>reg.list().map(c=>{
   if(client==='plugin') {delete c.args;delete c.executable;}
   return c;
@@ -20,14 +24,23 @@ function showThread(thread) {
   const {thread_id,title,workspace,unassigned=false,participants,lead_id,pending_lead_id,pinned,archived,status,strategy,permission_mode,created_at,updated_at,live_run,codex_session_id,bookmarks=[]}=thread;
   return {thread_id,title,workspace,unassigned:!!unassigned,participants,lead_id,pending_lead_id,pinned,archived,status,strategy,permission_mode,created_at,updated_at,live_run,codex_session_id,bookmarks};
 }
-export function operations({store,events,registry,scheduler:s,materials,watcher}) {
+export function operations({store,events,registry,scheduler:s,materials,reviews,worktrees,watcher}) {
   let cachedUsage=null,usageLoading;
   const broadcast=(id,thread)=>{events.publish('thread',id,{thread:showThread(thread)});return showThread(thread);};
   const watches=()=>store.listWatches().map(({rollout_path,...w})=>w);
   function room(id) {
     const thread=showThread(store.getThread(id));
     check(thread,'找不到会话',404);
-    return {thread,messages:store.getMessages(id,{limit:300}),context:store.getContext(id),runs:s.runs(id),followups:s.followups(id),busy:s.busy(id)};
+    return {
+      thread,
+      messages:store.getMessages(id,{limit:300}),
+      context:store.getContext(id),
+      runs:s.runs(id),
+      followups:s.followups(id),
+      annotations:reviews?reviews.list(id):[],
+      worktrees:worktrees?worktrees.list(id):[],
+      busy:s.busy(id),
+    };
   }
   return async function invoke(action,b={},client='desktop') {
     if(client==='plugin') check(pluginOps.has(action),'请在独立应用中执行此操作',403);
@@ -44,7 +57,7 @@ export function operations({store,events,registry,scheduler:s,materials,watcher}
         const preferred=threads.find(item=>item.thread_id===(id||cfg.last_thread)&&!item.archived);
         const selected=preferred||threads.find(v=>!v.archived);
         return {cursor:events.cursor,threads,room:selected?room(selected.thread_id):null,connections:showConnections(registry,client),
-          config:cfg,workspaces:listKnownWorkspaces(store),watches:watches(),usage:cachedUsage?.items||[],version:'2.1.0'};
+          config:cfg,workspaces:listKnownWorkspaces(store),watches:watches(),usage:cachedUsage?.items||[],pending:s.pendingAttention(),version:APP_VERSION};
       }
       case 'poll':return events.since(b.after);
       case 'room':return room(id);
@@ -82,7 +95,8 @@ export function operations({store,events,registry,scheduler:s,materials,watcher}
       case 'patch':{
         check(!b.archived||!s.busy(id),'请先停止本次协作再归档');
         if(b.workspace!==undefined||b.unassigned!==undefined) check(!s.busy(id),'协作执行中无法切换项目归属');
-        return broadcast(id,store.patch(thread().thread_id,b));
+        const hasHistory=store.getMessages(thread().thread_id,{limit:1}).length>0||s.runs(thread().thread_id).length>0;
+        return broadcast(id,store.patch(thread().thread_id,b,{hasHistory}));
       }
       case 'members':{
         const data=thread();
@@ -95,10 +109,22 @@ export function operations({store,events,registry,scheduler:s,materials,watcher}
         return broadcast(id,result);
       }
       case 'dispatch':{
+        check(!isManagedWorker()&&!(Number(b.recursion_depth)>0),'受管理的子 Agent 会话禁止递归调用协作室派单',403);
         const target=thread().participants.find(v=>v.id===b.target);
         check(target && target.kind!=='api','请明确指定本次会话的本地成员');
         check(!s.busy(id),'会话正在执行，请在协作室定向插话');
         return s.send(id,{target:target.id,text:b.text,origin:'mcp'});
+      }
+      case 'mcp.claim':{
+        check(!isManagedWorker()&&!(Number(b.recursion_depth)>0),'受管理的子 Agent 会话禁止递归调用协作室派单',403);
+        const tid=b.id?validId(b.id):'';
+        check(tid,'缺少会话标识');
+        return s.claimExternal(tid,{owner:String(b.owner||'mcp'),title:String(b.title||'')});
+      }
+      case 'mcp.release':{
+        const tid=b.id?validId(b.id):'';
+        if(tid) s.releaseExternal(tid,String(b.claim_id||''));
+        return {ok:true};
       }
       case 'status': return s.runs(thread().thread_id).slice(0,5);
       case 'send':return s.send(id,{text:b.text,target:b.target,attachments:b.attachments,task_id:b.task_id,memo:b.memo,sync:b.sync,
@@ -113,11 +139,91 @@ export function operations({store,events,registry,scheduler:s,materials,watcher}
         const context=store.updateContext(thread().thread_id,b.fields,{replace:true,expected:b.expected});
         events.publish('context',id,{context});return context;
       }
-      case 'files':return listWorkspaceFiles(project(),b.query);
+      case 'files':return listWorkspaceFilesAsync(project(),b.query);
       case 'skills':return listLocalSkills();
+      case 'rules':return detectProjectRules(project(),{unassigned:!!thread().unassigned});
       case 'workspaces':return listKnownWorkspaces(store);
       case 'pick':return pickFolder();
-      case 'diff':return getWorkspaceDiff(project(),b.relative);
+      case 'diff':{
+        let targetDir=project();
+        let wtId='';
+        if(b.worktree_id&&worktrees){
+          const wt=check(worktrees.get(b.worktree_id),'工作树不存在',404);
+          check(wt.threadId===thread().thread_id,'无权查看其他会话的工作树',403);
+          targetDir=wt.worktreePath;wtId=wt.id;
+        }
+        const res=await getWorkspaceDiffAsync(targetDir,b.relative,{full:b.full===true,unassigned:!wtId&&!!thread().unassigned});
+        return {...res,worktree_id:wtId};
+      }
+      case 'worktree.list':return worktrees?Promise.all(worktrees.list(thread().thread_id).map(w=>worktrees.inspect(w.id))):[];
+      case 'worktree.patch':{
+        check(worktrees,'工作树服务未启用',500);
+        const wt=check(worktrees.get(b.worktree_id),'工作树不存在',404);
+        check(wt.threadId===thread().thread_id,'工作树不属于此会话',403);
+        return worktrees.exportPatch(wt.id);
+      }
+      case 'worktree.preview':{
+        check(worktrees,'工作树服务未启用',500);
+        const wt=check(worktrees.get(b.worktree_id),'工作树不存在',404);
+        check(wt.threadId===thread().thread_id,'工作树不属于此会话',403);
+        return worktrees.previewApply(wt.id);
+      }
+      case 'worktree.apply':{
+        check(worktrees,'工作树服务未启用',500);
+        const wt=check(worktrees.get(b.worktree_id),'工作树不存在',404);
+        check(wt.threadId===thread().thread_id,'工作树不属于此会话',403);
+        return worktrees.applyToMain(wt.id);
+      }
+      case 'worktree.remove':{
+        check(worktrees,'工作树服务未启用',500);
+        const wt=check(worktrees.get(b.worktree_id),'工作树不存在',404);
+        check(wt.threadId===thread().thread_id,'工作树不属于此会话',403);
+        return worktrees.remove(wt.id,{force:b.force===true});
+      }
+      case 'pending.list':return s.pendingAttention();
+      case 'handoff.prepare':return s.handoffPacket(thread().thread_id,b.task_id);
+      case 'review.list':return reviews?reviews.list(thread().thread_id):[];
+      case 'review.add':{
+        check(reviews,'审阅服务未启用',500);
+        const item=reviews.add(thread().thread_id,b);
+        events.publish('review',id,{annotations:reviews.list(id)});
+        return item;
+      }
+      case 'review.update':{
+        check(reviews,'审阅服务未启用',500);
+        const item=reviews.update(thread().thread_id,b.annotation_id,b);
+        events.publish('review',id,{annotations:reviews.list(id)});
+        return item;
+      }
+      case 'review.remove':{
+        check(reviews,'审阅服务未启用',500);
+        const res=reviews.remove(thread().thread_id,b.annotation_id);
+        events.publish('review',id,{annotations:reviews.list(id)});
+        return res;
+      }
+      case 'review.send':{
+        check(reviews,'审阅服务未启用',500);
+        const tid=thread().thread_id;
+        const all=reviews.list(tid);
+        const ids=Array.isArray(b.annotation_ids)&&b.annotation_ids.length?new Set(b.annotation_ids):null;
+        const picked=all.filter(a=>(ids?ids.has(a.id):a.status==='open'));
+        check(picked.length,'请先添加至少一条待处理的审阅批注');
+        const diffMeta=await getWorkspaceDiffAsync(project(),'',{unassigned:!!thread().unassigned});
+        const prompt=formatReviewBatchPrompt(picked,{extraNote:b.note||'',currentHead:diffMeta.head||''});
+        const targetId=b.target||'';
+        const targetMember=targetId?thread().participants.find(p=>p.id===targetId):null;
+        const ack=await s.send(tid,{
+          text:prompt,
+          target:targetId,
+          task_id:b.task_id||'',
+          sync:b.sync===true,
+          ignore_mention:true,
+          origin:targetMember?.kind==='api'?'confirm':'review',
+        });
+        reviews.markSent(tid,picked.map(a=>a.id),{runId:ack.run_id||'',targetMemberId:targetId||thread().lead_id});
+        events.publish('review',tid,{annotations:reviews.list(tid)});
+        return {...ack,sent_count:picked.length};
+      }
       case 'attach':return materials.put(thread().thread_id,b.relative?attachedFile(project(),b.relative):b.material);
       case 'preview':return materials.get(thread().thread_id,b.attachment);
       case 'file.open':return openProject(project(),b.relative,b.reveal===true);
@@ -140,11 +246,20 @@ export function operations({store,events,registry,scheduler:s,materials,watcher}
       case 'connection.refresh':return registry.refresh(b.connection_id);
       case 'login':registry.login();return {ok:true};
       case 'usage':{
-        if(registry.get('codex').disabled) return {items:[]};
         if(cachedUsage && !b.force&&Date.now()-cachedUsage.at<90000) return cachedUsage;
-        if(!usageLoading) usageLoading=readUsage({cwd:store.defaultWorkspace,connection:registry.get('codex')}).then(items=>{
-          cachedUsage={items,at:Date.now()};return cachedUsage;
-        }).finally(()=>usageLoading=null);
+        if(!usageLoading) {
+          usageLoading=(async()=>{
+            const jobs=[];
+            const cx=registry.list().find(c=>c.id==='codex'&&!c.disabled);
+            if(cx) jobs.push(readUsage({cwd:store.defaultWorkspace,connection:cx}).catch(()=>[]));
+            const ag=registry.list().find(c=>c.id==='antigravity'&&!c.disabled);
+            if(ag) jobs.push(readAntigravityUsage({cwd:store.defaultWorkspace}).catch(()=>[]));
+            const settled=await Promise.all(jobs);
+            const items=settled.flat();
+            cachedUsage={items,at:Date.now()};
+            return cachedUsage;
+          })().finally(()=>usageLoading=null);
+        }
         return usageLoading;
       }
       case 'codex.open':{

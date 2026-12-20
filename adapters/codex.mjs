@@ -1,4 +1,5 @@
 import {codexTurn} from './usage.mjs';
+import {codexMcpDisableConfig} from './mcp-guard.mjs';
 import {check} from '../shared/io.mjs';
 import {deferred,safeText} from './stdio.mjs';
 
@@ -49,11 +50,20 @@ export async function runCodex(w,ctx) {
   const {member:m,cwd,signal,event,permission}=ctx;
   await init(w);
   const policy={approvalPolicy:'on-request',approvalsReviewer:'user'};
+  const mcpDisable=codexMcpDisableConfig();
   const setup={cwd,...policy,sandbox:permission==='read-only'?'read-only':'workspace-write',
-    ...(m.model?{model:m.model}:{}),config:{'mcp_servers.agent-collab.enabled':false}};
+    ...(m.model?{model:m.model}:{}),...(Object.keys(mcpDisable).length?{config:mcpDisable}:{})};
   // The orchestrator is the only dispatcher. Managed workers must not recursively call the MCP bridge.
-  const start=m.session_id?await w.call('thread/resume',{...setup,threadId:m.session_id,excludeTurns:true}):
-    await w.call('thread/start',{...setup,threadSource:'vscode',ephemeral:false});
+  let start;
+  try {
+    start=m.session_id?await w.call('thread/resume',{...setup,threadId:m.session_id,excludeTurns:true}):
+      await w.call('thread/start',{...setup,threadSource:'vscode',ephemeral:false});
+  } catch(e) {
+    if(m.session_id&&/not.?found|unknown thread|missing|corrupt|invalid thread|找不到|不存在/i.test(e.message||'')){
+      throw Object.assign(new Error('原 Codex 底层会话已损坏或不存在，请在成员操作中「新建底层会话」后重试（未自动重跑以防重复修改文件）'),{code:'session_corrupt',recoverable:true,cause:e});
+    }
+    throw e;
+  }
   const threadId=check(start.thread?.id,'Codex 未返回会话 ID');
   check(!m.session_id || m.session_id===threadId,'Codex 恢复的会话与成员不匹配');
   ctx.bind({session_id:threadId,driver:'codex'});

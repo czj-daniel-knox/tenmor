@@ -17,9 +17,10 @@ export function capability(member,mode='workspace-write',connection={}) {
  if(kind==='api')return ok('仅接收明确选择的内容，不能操作本机');
  if(!modes.some(([k])=>k===mode))return no('不支持的执行权限');
  if(mode==='worktree'){
-   if(kind!=='codex')return no('未提供隔离工作树支持');
-   if(session_id&&(!isolated||driver!=='cli'))return no('已有上下文，请先新建底层会话再用独立工作树');
-   return ok(session_id?'继续此成员的独立工作树':'将通过本地 CLI 新建独立 Git 工作树');
+   if(!['codex','antigravity','pi','acp'].includes(kind))return no('未提供隔离工作树支持');
+   if(kind==='antigravity'&&(driver==='desktop'||(!driver&&connection.transport==='desktop')))return no('旧版桌面接口不支持独立工作树，请改用 ACP');
+   if(session_id&&!isolated)return no('已有原项目上下文，请先新建底层会话再用独立工作树');
+   return ok(session_id?'继续此成员的独立 Git 工作树':'将由调度层创建独立 Git 工作树（目录隔离，仍受引擎权限约束）');
  }
  if(isolated&&session_id)return no('该上下文已绑定独立工作树，请切回或新建底层会话');
  if(mode==='read-only'){

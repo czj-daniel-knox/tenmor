@@ -1,6 +1,6 @@
 import path from 'node:path';
 import {capability,routingTarget} from '../../shared/policy.mjs';
-import {planPrompt,decodePlan,needPlan,contextFor,verifyPrompt,integratedReviewSuffix,compact,questionFor,failed as stopped} from './routing.mjs';
+import {planPrompt,decodePlan,needPlan,contextFor,verifyPrompt,integratedReviewSuffix,compact,questionFor,failed as stopped,freezeSharedContext} from './routing.mjs';
 import {account,comparable,digest} from './accounting.mjs';
 import {Journal} from './journal.mjs';
 import {uid,now,check,validId,read,write} from '../../shared/io.mjs';
@@ -20,9 +20,34 @@ export class Scheduler extends Journal {
   constructor(deps) {
     super(deps);
     this.registry=deps.registry;this.execute=deps.execute;this.materials=deps.materials;
+    this.reviews=deps.reviews||null;this.worktrees=deps.worktrees||null;
+    this.maxConcurrency=Number(deps.maxConcurrency||2);
     this.active=new Map();
+    this.externalClaims=new Map();
+    this.workspaceLocks=new Map();
   }
-  busy(id){return this.active.has(id);}
+  _workspaceLockKey(t){
+    if(!t||t.unassigned||t.permission_mode!=='workspace-write'||!t.workspace)return '';
+    return path.resolve(t.workspace).replace(/[\\/]+$/,'').toLowerCase();
+  }
+  _pruneClaim(id){
+    const c=this.externalClaims.get(id);
+    if(c&&Date.now()>c.expiresAt)this.externalClaims.delete(id);
+    return this.externalClaims.get(id)||null;
+  }
+  busy(id){return this.active.has(id)||!!this._pruneClaim(id);}
+  claimExternal(id,{owner='mcp',title='',ttlMs=20*60*1000}={}){
+    validId(id);
+    check(!this.busy(id),'该会话正在执行协作任务，请先等待当前任务完成或通过活动页补充要求',409);
+    const claim={claim_id:uid('claim'),owner,title:label(title),created_at:now(),expiresAt:Date.now()+ttlMs};
+    this.externalClaims.set(id,claim);
+    return {ok:true,claim_id:claim.claim_id};
+  }
+  releaseExternal(id,claimId=''){
+    const c=this.externalClaims.get(id);
+    if(!c)return;
+    if(!claimId||c.claim_id===claimId)this.externalClaims.delete(id);
+  }
   async captureWatch(w,tail,text,git,dryRun) {
     const id=w.thread_id,t=this.store.getThread(id);
     if(!t?.participants?.length||this.busy(id))return;
@@ -70,6 +95,9 @@ export class Scheduler extends Journal {
     const prev=read(file,[]).find(v=>v.key===requestId);
     if(prev){
       check(prev.signature===signature,'该发送标识已用于另一条消息',409);
+      if(prev.status==='unknown'){
+        return {status:'unknown',duplicate:true,error:prev.error||'上次服务中断，投递结果未知，请核对后再决定是否重发'};
+      }
       if(prev.result?.id){
         const latest=this.followups(id).find(v=>v.id===prev.result.id);
         if(latest)return {...prev.result,status:latest.status,error:latest.error,next_run_id:latest.next_run_id,duplicate:true};
@@ -82,10 +110,10 @@ export class Scheduler extends Journal {
       if(entry)rows.push({key:requestId,signature,...entry});
       write(file,rows.slice(-512));
     };
-    save({});
+    save({status:'sending',pid:process.pid,created_at:now()});
     let result;
     try{result=await this.deliver(id,input);}catch(e){save(null);throw e;}
-    save({result:{id:result.id,run_id:result.run_id,status:result.status||'received',error:result.error}});
+    save({status:'recorded',result:{id:result.id,run_id:result.run_id,status:result.status||'received',error:result.error}});
     return result;
   }
   async deliver(id,input) {
@@ -109,9 +137,11 @@ export class Scheduler extends Journal {
       route:ref?'task':input.target||input.ignore_mention?'fixed':'chat',
       ...(input.retry_of?{retry_of:input.retry_of}:{}),...(input.origin?{origin:input.origin}:{})};
     if(active) {
-      const task=active.task;
-      const current=task && task.status==='running' && (ref?task.id===ref.id:task.member_id===(target||active.run.lead_id));
-      const steer=current && !attachments.length && input.origin!=='confirm' && active.control?.steer;
+      const runningTcs=[...active.tasks.values()];
+      const matchedTc=runningTcs.find(tc=>tc.task.status==='running'&&(ref?tc.task.id===ref.id:tc.task.member_id===(target||active.run.lead_id)));
+      const task=matchedTc?.task||runningTcs[0]?.task||null;
+      const current=!!matchedTc;
+      const steer=current && !attachments.length && input.origin!=='confirm' && matchedTc.control?.steer;
       const f={id:uid('fu'),...data,run_id:active.run.id,member_id:target||active.run.lead_id,status:steer?'sending':'queued',...stamp()};
       if(!steer&&!target&&!ref&&!attachments.length&&task?.phase==='work'&&active.run.tasks.some(v=>v.status==='queued'&&(v.phase==='verify'||(v.phase==='work'&&v.canMergeReview)))){
         f.forReview=true;
@@ -278,35 +308,54 @@ export class Scheduler extends Journal {
     check(member.available,member.name+' 的连接未就绪，请在设置中检查');
     check(data.target||member.kind!=='api','只有本地 Agent 可以负责分工');
     check(!data.origin?.startsWith('mcp')||member.kind!=='api','模型派发的请求不能绕过材料确认');
+    const wsLockKey=this._workspaceLockKey(t);
+    if(wsLockKey){
+      const holder=this.workspaceLocks.get(wsLockKey);
+      check(!holder||holder.threadId===id,`另一会话「${holder?.title||holder?.threadId}」正在写入此项目，请等待完成，或切换为「只读」或「独立工作树」模式`,409);
+    }
+    const contextSnapshot=freezeSharedContext(this.store.getContext(id));
     const run={id:uid('r'),thread_id:id,title:label(data.body),text:data.text,target:data.target,...stamp(),tasks:[],status:'running',
-      strategy:t.strategy||'auto',lead_id:t.lead_id,attachments:data.attachments,permission:t.permission_mode,retry_of:data.retry_of||'',from_task:data.task_id||''};
-    const x={id,run,t,data,members,member,additions:[],cancel:false,tickets:[],attachments:this.materials.selected(id,data.attachments)};
+      strategy:t.strategy||'auto',lead_id:t.lead_id,attachments:data.attachments,permission:t.permission_mode,retry_of:data.retry_of||'',from_task:data.task_id||'',
+      ...(contextSnapshot?{contextSnapshot}:{})};
+    const x={id,run,t,data,members,member,additions:[],cancel:false,tasks:new Map(),wsLockKey,attachments:this.materials.selected(id,data.attachments),contextSnapshot};
     run.key=comparable(x);
     run.initialContext=member.session_id?digest(member.session_id):'';
     this.active.set(id,x);
-    const q=this.store.change(id,t=>{
-      t.status='running';
-      if(t.title==='新会话'||!t.title) t.title=run.title.slice(0,38);
-    });
-    this.publish('thread',id,{thread:q});
-    if(data.replay)this.chat(id,run,null,data.text,'retry',{sender:'system'});
-    else if(!data.task_id && data.origin!=='watch') this.chat(id,run,null,data.text,'request',{attachments:x.attachments.map(describe)});
-    if(data.origin==='watch') this.chat(id,run,null,'已接收 Codex 回执，交由 Antigravity 核验。','handoff',{sender:'system'});
-    this.save(run);
+    if(wsLockKey)this.workspaceLocks.set(wsLockKey,{threadId:id,title:t.title});
+    try {
+      const q=this.store.change(id,t=>{
+        t.status='running';
+        if(t.title==='新会话'||!t.title) t.title=run.title.slice(0,38);
+      });
+      this.publish('thread',id,{thread:q});
+      if(data.replay)this.chat(id,run,null,data.text,'retry',{sender:'system'});
+      else if(!data.task_id && data.origin!=='watch') this.chat(id,run,null,data.text,'request',{attachments:x.attachments.map(describe)});
+      if(data.origin==='watch') this.chat(id,run,null,'已接收 Codex 回执，交由 Antigravity 核验。','handoff',{sender:'system'});
+      this.save(run);
+    } catch(e) {
+      this.active.delete(id);
+      if(wsLockKey&&this.workspaceLocks.get(wsLockKey)?.threadId===id)this.workspaceLocks.delete(wsLockKey);
+      try {this.publish('thread',id,{thread:this.store.finishRound(id,'failed')});} catch {}
+      throw e;
+    }
     x.done=Promise.resolve().then(()=>this.orchestrate(x)).catch(e=>{
       run.error=safeText(e.message,1400);
       run.status=x.cancel?'cancelled':quota(e)?'quota':'failed';
     }).finally(()=>this.complete(x));
-    x.done.catch(()=>{this.active.delete(id);});
+    x.done.catch(()=>{
+      this.active.delete(id);
+      if(wsLockKey&&this.workspaceLocks.get(wsLockKey)?.threadId===id)this.workspaceLocks.delete(wsLockKey);
+    });
     return {run_id:run.id,status:'running'};
   }
   async decide(x,task,request) {
-    x.task=task;x.controller=new AbortController();
+    const tc={task,member:x.member,controller:new AbortController(),control:null,ticket:null};
+    x.tasks.set(task.id,tc);
     const status=task.status;
-    try {return await this.ask(x,task,request);}
+    try {return await this.ask(x,task,request,tc);}
     finally{
       task.status=status;task.step=status==='completed'?'已完成':'等待执行';
-      x.controller=x.task=null;this.save(x.run,task);
+      x.tasks.delete(task.id);this.save(x.run,task);
     }
   }
   absorb(x) {
@@ -322,7 +371,12 @@ export class Scheduler extends Journal {
     if(data.replay)return this.replay(x);
     if(!needPlan(x)){
       const direct=job(run,member,'direct',run.title,data.body);
-      await this.perform(x,direct,member,data.body);
+      let directPrompt=data.body;
+      if(member.kind!=='api'&&x.contextSnapshot?.text){
+        direct.usedContext={fields:x.contextSnapshot.fields,updated_at:x.contextSnapshot.updated_at};
+        directPrompt='共享状态卡（已确认上下文，仅供参考）\n'+x.contextSnapshot.text+'\n\n'+data.body;
+      }
+      await this.perform(x,direct,member,directPrompt);
       if(direct.status==='completed'&&!data.task_id)this.chat(id,run,direct,direct.result,data.target?'direct':'answer');
       run.status=direct.status;
       const updates=[...(data.task_id&&data.sync?[data.body]:[]),...x.additions];
@@ -339,6 +393,7 @@ export class Scheduler extends Journal {
       return;
     }
     const plan=job(run,member,'plan','分析需求与分工',data.body);
+    if(x.contextSnapshot?.fields?.length)plan.usedContext={fields:x.contextSnapshot.fields,updated_at:x.contextSnapshot.updated_at};
     await this.perform(x,plan,member,planPrompt(x));
     if(plan.status!=='completed'||x.cancel){run.status=plan.status;return;}
     let parsed;
@@ -390,16 +445,25 @@ export class Scheduler extends Journal {
       if(!ok||x.cancel){run.status='declined';run.error='未派发任何子任务';return;}
     }
     let mergedAdditionsBefore=0;
-    for(let idx=0;idx<work.length;idx++){
+    // 受限 DAG 就绪队列调度：只读或独立工作树模式开放受限并发（默认并发 2，同成员/同会话永不并发，独立主控收尾任务自动汇聚）
+    const allowParallel=(run.permission==='read-only'||run.permission==='worktree')&&this.maxConcurrency>1;
+    const maxParallel=allowParallel?Math.max(1,this.maxConcurrency):1;
+    const started=new Set();
+    const doneIdx=new Set();
+    const inFlight=new Map();
+    const launchTask=async idx=>{
       const task=work[idx];
-      if(x.cancel)break;
-      if(task.status==='cancelled')continue;
+      if(x.cancel||task.status==='cancelled'){doneIdx.add(idx);return;}
       const who=members.find(p=>p.id===task.member_id);
       const session=who.kind!=='api'&&['codex','pi','acp'].includes(who.driver)?who.session_id:'';
       const isMergedLead=canMergeLead&&idx===work.length-1&&plan.session_id===member.session_id&&!x.cancel;
       const context=contextFor(task,work,run,session,{review:isMergedLead});
       if(context.blocked){
-        task.status='blocked';task.error=task.step=context.blocked;task.ended_at=now();this.save(run,task);continue;
+        task.status='blocked';task.error=task.step=context.blocked;task.ended_at=now();this.save(run,task);
+        doneIdx.add(idx);return;
+      }
+      if(who.kind!=='api'&&context.usedContext?.length){
+        task.usedContext={fields:context.usedContext,updated_at:run.contextSnapshot?.updated_at||''};
       }
       const selected=who.kind==='api'?x.attachments:task.attachmentIndices.map(n=>x.attachments[n-1]);
       let finish='';
@@ -414,8 +478,54 @@ export class Scheduler extends Journal {
       }
       const fallback=session&&who.driver==='acp'?()=>(isMergedLead?'用户原文\n'+run.text+'\n\n':'')+
         contextFor(task,work,run,undefined,{review:isMergedLead}).text+finish:undefined;
-      await this.perform(x,task,who,context.text+finish,selected,fallback);
+      try {
+        await this.perform(x,task,who,context.text+finish,selected,fallback);
+      } finally {
+        doneIdx.add(idx);
+      }
+    };
+    while(!x.cancel&&doneIdx.size<work.length){
+      let progressed=false;
+      for(let idx=0;idx<work.length;idx++){
+        if(started.has(idx)||doneIdx.has(idx))continue;
+        const task=work[idx];
+        if(task.status==='cancelled'){started.add(idx);doneIdx.add(idx);progressed=true;continue;}
+        const deps=task.deps||[];
+        if(!deps.every(d=>doneIdx.has(d)))continue;
+        const isMergedLead=canMergeLead&&idx===work.length-1;
+        // 合并终审任务必须等待所有其他任务进入终态后汇聚执行
+        if(isMergedLead&&doneIdx.size<work.length-1)continue;
+        // 若前置依赖失败/受阻，立即传播阻塞，不占并发槽
+        const blockedParent=deps.some(d=>work[d].status!=='completed');
+        if(blockedParent){
+          started.add(idx);
+          await launchTask(idx);
+          progressed=true;
+          continue;
+        }
+        if(inFlight.size>=maxParallel)continue;
+        const who=members.find(p=>p.id===task.member_id);
+        // API 任务不与其他并发任务混跑，确保授权体验聚焦
+        if(inFlight.size>0&&(who.kind==='api'||[...inFlight.keys()].some(j=>work[j].kind==='api')))continue;
+        // 同成员或同底层会话禁止并发
+        const conflict=[...inFlight.keys()].some(j=>{
+          const other=members.find(p=>p.id===work[j].member_id);
+          return work[j].member_id===task.member_id||(who.session_id&&other?.session_id&&who.session_id===other.session_id);
+        });
+        if(conflict)continue;
+        started.add(idx);
+        progressed=true;
+        const p=launchTask(idx).finally(()=>inFlight.delete(idx));
+        inFlight.set(idx,p);
+        if(maxParallel===1)break;
+      }
+      if(inFlight.size>0){
+        await Promise.race(inFlight.values());
+      } else if(!progressed) {
+        break;
+      }
     }
+    if(inFlight.size>0) await Promise.allSettled(inFlight.values());
     if(x.cancel)return;
     this.absorb(x);
     if(x.additions.length)run.supplements=[...x.additions];
@@ -486,8 +596,12 @@ export class Scheduler extends Journal {
     }
     run.accounting=account(x,this.runs(id));
     this.save(run);
+    if(this.reviews&&run.status==='completed') {
+      try {this.reviews.markRespondedByRun(id,run.id);} catch {}
+    }
     this.publish('thread',id,{thread:this.store.finishRound(id,run.status==='completed'?'idle':run.status)});
     this.active.delete(id);
+    if(x.wsLockKey&&this.workspaceLocks.get(x.wsLockKey)?.threadId===id)this.workspaceLocks.delete(x.wsLockKey);
     for(const f of this.followups(id)) {
       if(f.status!=='queued') continue;
       if(x.cancel||f.forReview) {this.follow(id,{...f,status:'paused',error:'本轮已停止或核验未执行'});continue;}
@@ -507,50 +621,66 @@ export class Scheduler extends Journal {
       } catch(e) {this.follow(id,{...f,status:'failed',error:e.message});}
     }
   }
-  async ask(x,task,request) {
-    x.controller.signal.throwIfAborted();
-    if(x.ticket) throw new Error('仍有待处理的授权');
-    x.ticket=deferred();
+  async ask(x,task,request,tc=x.tasks.get(task.id)) {
+    const ctrl=tc?.controller;
+    ctrl?.signal.throwIfAborted();
+    if(tc?.ticket) throw new Error('仍有待处理的授权');
+    const ticket=deferred();
+    if(tc) tc.ticket=ticket;
     task.request={...request,id:uid('question')};
-    task.status=x.run.status='attention';
+    task.status='attention';
+    x.run.status='attention';
     this.event(x.run,task,{kind:'attention',title:request.title||'需要确认'});
     if(request.type==='question' && task.member_id===x.run.lead_id) this.chat(x.id,x.run,task,request.detail||request.title,'question');
     try {
-      const answer=await x.ticket.promise;
+      const answer=await ticket.promise;
       this.event(x.run,task,{kind:'answer',title:answer?'已确认':'未授权'});
       return answer;
     } finally {
-      delete x.ticket;delete task.request;
-      x.run.status=task.status='running';this.save(x.run,task);
+      if(tc) tc.ticket=null;
+      delete task.request;
+      task.status='running';
+      const anyAttention=[...x.tasks.values()].some(v=>v.task.status==='attention');
+      x.run.status=anyAttention?'attention':'running';
+      this.save(x.run,task);
     }
   }
   answer(id,tid,data) {
     const x=this.active.get(id);
-    check(x?.ticket && x.task?.id===tid && x.task.request?.id===data.id,'此请求已失效，请刷新后查看',409);
-    const req=x.task.request;
-    check(!x.ticket.used,'此请求已处理',409);
+    const tc=x?.tasks.get(tid);
+    check(tc?.ticket && tc.task.request?.id===data.id,'此请求已失效，请刷新后查看',409);
+    const req=tc.task.request;
+    check(!tc.ticket.used,'此请求已处理',409);
     let value=data.allow===true;
     if(value && req.type==='materials') {
       const text=String(data.text??req.text).trim();
       check(text && text.length<=100000,'请确认发给模型的正文');
       value={text,materials:this.materials.selected(id,data.attachments||[]),includeContext:data.includeContext===true};
-    } else if(value && req.type==='question') {
+    } else if(value && (req.type==='question'||req.type==='decision')) {
       value=String(data.text||'').trim();check(value,'请填写答复');
     }
-    x.ticket.used=true;
-    x.ticket.resolve(value);
+    tc.ticket.used=true;
+    tc.ticket.resolve(value);
     return {ok:true};
   }
   stop(id,tid='') {
     const x=check(this.active.get(id),'本轮已结束');
-    if(tid && x.task?.id!==tid) {
+    if(tid) {
+      const tc=x.tasks.get(tid);
+      if(tc) {
+        tc.ticket?.reject(new Error('已取消'));
+        tc.controller.abort();
+        return {ok:true};
+      }
       const pending=check(x.run.tasks.find(t=>t.id===tid&&t.status==='queued'&&t.phase==='work'),'任务已结束或无法单独停止');
       pending.status='cancelled';pending.step='已取消排队';pending.ended_at=now();
       this.save(x.run,pending);return {ok:true};
     }
-    if(!tid) x.cancel=true;
-    x.ticket?.reject(new Error('已取消'));
-    x.controller?.abort();
+    x.cancel=true;
+    for(const tc of x.tasks.values()) {
+      tc.ticket?.reject(new Error('已取消'));
+      tc.controller.abort();
+    }
     return {ok:true};
   }
   history(id,member) {
@@ -569,8 +699,9 @@ export class Scheduler extends Journal {
   }
   async perform(x,task,member,prompt,selected=x.attachments,recoverText) {
     const {id,t,run}=x;
-    const ctrl=x.controller=new AbortController();
-    x.task=task;x.control=null;
+    const ctrl=new AbortController();
+    const tc={task,member,controller:ctrl,control:null,ticket:null};
+    x.tasks.set(task.id,tc);
     task.status='running';task.step='正在连接';task.started_at=now();
     this.save(run,task);
     try {
@@ -578,13 +709,49 @@ export class Scheduler extends Journal {
       check(connection&&!connection.disabled,'成员连接已停用');
       const api=member.kind==='api';
       let text=prompt,materials=selected,includeContext=x.data.includeContext;
-      if(api && (task.phase==='work'||x.data.origin==='confirm')) {
+      // 后端强制判定 API 外发授权级别：仅纯手写无附件无历史直发可免弹窗；凡带附件/历史/状态卡/派单/重试/改投均强制确认
+      const hasExtraMaterial=Array.isArray(materials)&&materials.length>0;
+      const needApiConfirm=api && (
+        task.phase!=='direct' ||
+        x.data.origin==='confirm' ||
+        x.data.origin==='retry' ||
+        Boolean(x.data.origin?.startsWith('mcp')) ||
+        hasExtraMaterial ||
+        Boolean(includeContext) ||
+        Boolean(x.injectedContext)
+      );
+      if(needApiConfirm) {
         const answer=await this.ask(x,task,{type:'materials',title:'确认发送给 '+member.name+' 的材料',text:task.instruction,
-          model:member.model,service:connection.url,wanted:task.wanted,available:x.attachments.map(describe)});
+          model:member.model,service:connection.url,wanted:task.wanted,available:x.attachments.map(describe),
+          preselected:materials.map(a=>a.id),includeContext:!!includeContext},tc);
         if(!answer) {task.status='declined';task.step='未授权发送';return;}
         ({text,materials,includeContext}=answer);
       }
-      if(api) {task.outgoing=text;task.sent=materials.map(describe);}
+      if(api) {
+        task.outgoing=text;
+        task.sent=materials.map(describe);
+        task.audit={
+          mode:needApiConfirm?'confirmed':'direct-text-only',
+          service:connection.url,
+          model:member.model,
+          member_id:member.id,
+          body_hash:digest(text),
+          body_length:text.length,
+          include_context:!!includeContext,
+          attachments:task.sent,
+          at:now(),
+        };
+      }
+      // 统一 Worktree 调度层管理：worktree 模式下为所有受支持的本地引擎（Codex App Server / ACP / Pi）分配独立工作树目录
+      let workCwd=t.workspace||this.store.defaultWorkspace;
+      let wtBinding=null;
+      if(!api && run.permission==='worktree' && this.worktrees && member.driver!=='cli') {
+        wtBinding=await this.worktrees.ensure({threadId:id,memberId:member.id,projectRoot:workCwd,sessionId:member.session_id});
+        workCwd=wtBinding.worktreePath;
+        task.worktree_id=wtBinding.id;
+        Object.assign(member,{isolated:true,worktree_id:wtBinding.id,worktree_path:wtBinding.worktreePath});
+        this.store.bind(id,member.id,{isolated:true,worktree_id:wtBinding.id,worktree_path:wtBinding.worktreePath});
+      }
       // Only reuse long, unambiguous text in this run and in this exact local session.
       // Keep the original ids in sent so a retry can always rehydrate the full contents.
       if(!api&&task.phase==='work'&&member.session_id&&['codex','pi','acp'].includes(member.driver)){
@@ -593,27 +760,29 @@ export class Scheduler extends Journal {
           earlier.some(p=>p.sent?.some(b=>b.id===a.id))?{...a,reuse:true}:a);
       }
       const ctx={member:{...member},connection,phase:task.phase,title:task.title,signal:ctrl.signal,
+        runId:run.id,taskId:task.id,
         recoverText,
         onRecover:()=>{delete task.reusedChars;delete task.reusedCount;},
         text,materials,bind:binding=>{
           if(ctrl.signal.aborted)return;
-          if(binding.session_id) {
-            Object.assign(member,binding);
-            task.session_id=binding.session_id;task.driver=binding.driver;
-            this.store.bind(id,member.id,binding);
+          const merged=wtBinding?{...binding,isolated:true,worktree_id:wtBinding.id,worktree_path:wtBinding.worktreePath}:binding;
+          if(merged.session_id) {
+            Object.assign(member,merged);
+            task.session_id=merged.session_id;task.driver=merged.driver;
+            this.store.bind(id,member.id,merged);
             this.save(run,task);
           }
         },
-        reportUsage:usage=>{if(usage&&x.task===task)task.usage=usage;},
-        control:c=>{if(x.task===task)x.control=c;},
-        event:data=>{if(x.task===task && !ctrl.signal.aborted) this.event(run,task,data);},
-        ask:req=>this.ask(x,task,req)
+        reportUsage:usage=>{if(usage&&x.tasks.has(task.id))task.usage=usage;},
+        control:c=>{if(x.tasks.has(task.id))tc.control=c;},
+        event:data=>{if(x.tasks.has(task.id) && !ctrl.signal.aborted) this.event(run,task,data);},
+        ask:req=>this.ask(x,task,req,tc)
       };
       if(api) {
         ctx.approvedContext=includeContext?this.history(id,member):[];
         ctx.bind({session_id:member.session_id||uid('chat'),driver:'api'});
       } else {
-        Object.assign(ctx,{cwd:t.workspace||this.store.defaultWorkspace,permission:run.permission,sessionDir:path.join(this.store.dataDir,'sessions',member.id),
+        Object.assign(ctx,{cwd:workCwd,permission:run.permission,sessionDir:path.join(this.store.dataDir,'sessions',member.id),
           history:['acp','antigravity'].includes(member.kind)?JSON.stringify(this.history(id,member)).slice(-24000):''});
       }
       ctrl.signal.throwIfAborted();
@@ -643,12 +812,35 @@ export class Scheduler extends Journal {
       }else{task.status='completed';task.step='已完成';}
     } catch(e) {
       task.status=ctrl.signal.aborted?'cancelled':quota(e)?'quota':'failed';
+      if(e.recoverable||e.code==='session_corrupt')task.recoverable=true;
       task.error=ctrl.signal.aborted?(task.driver==='desktop'?'已停止跟踪，请在旧版 Antigravity 中确认执行状态':'已停止'):safeText(e.message,6000);
       this.event(run,task,{kind:'error',title:task.error.slice(0,160),output:task.error,status:task.status});
     } finally {
       task.ended_at=now();
-      x.control=x.task=x.controller=null;
+      x.tasks.delete(task.id);
       this.save(run,task);
     }
+  }
+  /**
+   * 为受阻/限流/失败任务生成可编辑的交接包，便于用户一键转交另一位成员继续推进。
+   */
+  handoffPacket(id,tid) {
+    const t=check(this.store.getThread(validId(id)),'会话不存在',404);
+    const task=this.detail(id,tid);
+    const run=this.getRun(id,task.run_id);
+    const statusText=({quota:'等待额度',blocked:'受阻',failed:'执行失败',cancelled:'已停止',paused:'已暂停',attention:'待我处理',completed:'已完成'})[task.status]||task.status;
+    const numTag=task.number?` #${task.number}`:'';
+    const parts=[
+      `【任务交接】接续原任务${numTag}「${task.title}」（原成员：${task.name}，状态：${statusText}）`,
+      `原始目标：\n${task.instruction}`,
+      run.constraints?`共同约束：\n${run.constraints}`:'',
+      task.files?.length?`原成员已涉及文件：\n- ${task.files.join('\n- ')}`:'',
+      task.issues?.length?`已观察到的失败证据：\n- ${task.issues.join('\n- ')}`:'',
+      task.error?`受阻/中断原因：\n${task.error}`:'',
+      task.result?`原成员已有部分输出（仅供参考，需自行核验）：\n${compact(task.result,3000)}`:'',
+      '请基于以上事实接手完成剩余工作并自跑验证。',
+    ].filter(Boolean);
+    const candidates=t.participants.filter(p=>p.id!==task.member_id).map(p=>({id:p.id,name:p.name,kind:p.kind,model:p.model}));
+    return {task_id:task.id,run_id:run.id,title:task.title,from_member:task.name,status:task.status,text:parts.join('\n\n'),candidates};
   }
 }

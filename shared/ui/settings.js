@@ -22,12 +22,31 @@ function connectionItem(c,s) {
     ${c.desktopReady?'<small>桌面桥已连接</small>':''}</div>${c.error?'<div class="notice">'+h(c.error)+'</div>':''}`:''}
  </div>`;
 }
+function resetCountdown(ts) {
+ if(!ts)return '';
+ const diffSec=Math.max(0,Math.floor(ts-Date.now()/1000));
+ const clock=new Date(ts*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+ if(diffSec<60)return `即将重置（${clock}）`;
+ const hrs=Math.floor(diffSec/3600),mins=Math.floor((diffSec%3600)/60),days=Math.floor(hrs/24);
+ const span=days>=1?`${days} 天 ${hrs%24} 小时后重置`:hrs>=1?`${hrs} 小时 ${mins} 分后重置`:`${mins} 分钟后重置`;
+ return `${span} · ${clock}`;
+}
 export function usage(s) {
- return `<div class="usage"><div class="split"><b>Codex 剩余额度</b>${B('reload-usage','RefreshCw','刷新额度')}</div>${s.usage?.length?s.usage.map(x=>{
-  const pct=Math.max(0,100-x.used);
-  const period=x.minutes===10080?'每周':x.minutes>=60?x.minutes/60+' 小时':x.minutes?x.minutes+' 分钟':x.label;
-  return `<div class="usage-line">${ring(pct,32)}<div class="grow"><b>${h(period)}</b><small>${x.resets?new Date(x.resets*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 重置':''}</small></div><strong>${pct}%</strong></div>`;
- }).join(''):'<p class="hint">尚未获取额度，点击刷新查看。</p>'}</div>`;
+ const items=s.usage||[];
+ const grouped=new Map();
+ for(const x of items){
+   const key=x.provider||'codex';
+   if(!grouped.has(key))grouped.set(key,[]);
+   grouped.get(key).push(x);
+ }
+ const names={codex:'Codex',antigravity:'Antigravity',pi:'Pi'};
+ return `<div class="usage"><div class="split"><b>多引擎真实剩余额度</b>${B('reload-usage','RefreshCw','刷新额度','',s.usageLoading?'spin':'')}</div>
+  ${grouped.size?[...grouped].map(([prov,list])=>`<div class="usage-group"><h5>${avatar(prov,18)}<span>${h(names[prov]||prov)}</span><small style="margin-left:auto">${h(list[0]?.source||'')}</small></h5>${list.map(x=>{
+    const pct=Math.max(0,Math.min(100,Math.round(100-x.used)));
+    const period=x.minutes===10080?'每周窗口':x.minutes>=60?(x.minutes/60)+' 小时窗口':x.minutes?x.minutes+' 分钟窗口':x.label;
+    return `<div class="usage-line ${pct<=20?'low':''}">${ring(pct,32)}<div class="grow"><b>${h(period)}</b><small>${h(resetCountdown(x.resets)||'实时配额窗口')}</small></div><strong class="${pct<=20?'warn':''}">${pct}%</strong></div>`;
+  }).join('')}</div>`).join(''):s.usageLoading?'<p class="hint">正在查询各引擎实时配额窗口…</p>':'<p class="hint">尚未获取到引擎额度，点击右上角刷新查询（支持 Codex App Server 与 Antigravity CLI 1.5.22+）。</p>'}
+  <p class="hint">此面板展示账号剩余配额窗口，与下方“本轮 Token 消耗”分开统计，互不混淆。</p></div>`;
 }
 function content(s,k) {
  const cfg=s.config;
@@ -54,7 +73,7 @@ function content(s,k) {
  }).join('')+'<p class="hint">仅统计引擎返回的用量。上下文占用、缓存折扣与计费口径可能不同。仅当同一项目、请求、附件、主模型及权限有历史直连记录，且双方数据完整时显示对比。上下文仍可能不同。</p>';
  case 'storage':return (s.storage||[]).map(x=>setting(({data:'设置、会话与活动',cache:'浏览器与构建缓存',logs:'运行日志',backups:'迁移备份'})[x.key],x.folder,B('open-storage','FolderOpen','打开目录',x.key,'compact',bytes(x.bytes)))).join('')||'<p>统计中…</p>';
  case 'keys':return [['新建会话','Ctrl + N'],['搜索会话','Ctrl + K'],['设置','Ctrl + ,'],['切换导航栏','Ctrl + B'],['切换活动栏','Ctrl + Shift + A'],['发送',cfg.enter_send?'Enter':'Ctrl + Enter'],['换行','Shift + Enter'],['选择成员','@'],['关闭浮层','Esc']].map(([n,k])=>setting(n,'','<kbd>'+h(k)+'</kbd>')).join('');
- case 'about':return `<div class="about">${logo(84)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>2.1.0 · Windows x64</p><p>连接本地 Agent，分派任务，查看进度与成果。</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
+ case 'about':return `<div class="about">${logo(84)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>3.0.0 · Windows x64</p><p>连接本地 Agent，分派任务，查看进度与成果。</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
  }
 }
 export function preferences(s,key) {

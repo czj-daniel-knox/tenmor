@@ -36,9 +36,15 @@ function prefer(c,model,effort) {
   }
 }
 function validateAcp(file,args) {
-  check(typeof file==='string' && /^[a-z]:[\\/].+\.exe$/i.test(file) && fs.statSync(file,{throwIfNoEntry:false})?.isFile(),'请选择本机 ACP 可执行程序 (.exe)');
+  const isWin=process.platform==='win32';
+  const validPath=typeof file==='string' && (isWin?/^[a-z]:[\\/].+\.exe$/i.test(file):path.isAbsolute(file)) && fs.statSync(file,{throwIfNoEntry:false})?.isFile();
+  check(validPath,isWin?'请选择本机 ACP 可执行程序 (.exe)':'请选择本机存在的 ACP 可执行程序绝对路径');
   const real=fs.realpathSync(file);
-  check(!/^(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|node|python\w*|bash|wsl|conhost|explorer|msiexec)\.exe$/i.test(path.basename(real)),'请选择独立的 ACP Agent 程序');
+  if(!isWin) {
+    try { fs.accessSync(real,fs.constants.X_OK); } catch { check(false,'所选程序缺少可执行权限'); }
+  }
+  const baseName=path.basename(real);
+  check(!/^(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|node|python[\d.]*|bash|sh|zsh|fish|dash|wsl|conhost|explorer|msiexec)(\.exe)?$/i.test(baseName),'请选择独立的 ACP Agent 程序');
   check(Array.isArray(args)&&args.length<32&&args.every(a=>typeof a==='string'&&a.length<500&&!/[\r\n\0]/.test(a)),'请每行输入一个参数');
   return real;
 }

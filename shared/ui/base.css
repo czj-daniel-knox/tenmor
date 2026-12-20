@@ -9,7 +9,7 @@
  --shadow:0 4px 18px #0003,0 0 0 4px #ffffff05;--float-shadow:0 18px 48px #0006,0 3px 10px #0002,0 0 0 1px #ffffff06;
 }
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 22%,transparent) transparent}
-html,body,#app,#workspace{height:100%;width:100%;margin:0;overflow:hidden}
+html,body,#app,#workspace{height:100%;width:100%;max-width:100vw;margin:0;overflow:hidden}
 body{color:var(--ink);background:var(--canvas);-webkit-font-smoothing:antialiased}
 button,input,textarea{font:inherit;color:inherit}
 button{border:0;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;gap:7px;border-radius:8px;flex-shrink:0;min-width:0;text-align:left;transition:background-color .16s,color .16s;user-select:none}
@@ -48,13 +48,15 @@ textarea:focus,input:not([type=checkbox],[type=radio]):focus{border-color:var(--
 .row{width:100%;padding:7px 10px;gap:10px;text-align:left;justify-content:flex-start;min-height:34px;font-size:13px}
 .row .ico{color:var(--muted)}
 .row.chosen,.row.selected,.selected{background:var(--chosen)}
-.primary,.outline{font-weight:500;padding:7px 14px;font-size:13px;min-height:34px;border-radius:9px}
-.primary,.send{background:#2566d9;color:white}
-.primary:not(:disabled):hover,.send:not(:disabled):hover{background:#1f5ac1}
-.outline{border:1px solid var(--border);background:var(--field)}
+.outline{border:1px solid var(--border);background:var(--field);color:var(--ink)}
 .icon-btn{width:30px;height:30px;justify-content:center;border-radius:8px;color:var(--muted)}
 .icon-btn.tiny{width:25px;height:25px;border-radius:6px}
 .icon-btn:hover,.compact:hover{color:var(--ink)}
+.primary,.outline{font-weight:500;padding:7px 14px;font-size:13px;min-height:34px;border-radius:9px}
+.primary,.send,.icon-btn.send{background:#1f5fd1;color:#ffffff;font-weight:600}
+.primary:not(:disabled):hover,.send:not(:disabled):hover,.icon-btn.send:not(:disabled):hover{background:#194fb3;color:#ffffff}
+[data-theme=dark] .primary,[data-theme=dark] .send,[data-theme=dark] .icon-btn.send{background:#2d6ee4;color:#ffffff}
+[data-theme=dark] .primary:not(:disabled):hover,[data-theme=dark] .send:not(:disabled):hover,[data-theme=dark] .icon-btn.send:not(:disabled):hover{background:#3c7cf0;color:#ffffff}
 .compact,.subtle,.text-link,.back{font-size:13px;min-height:30px;padding:5px 8px;gap:6px;color:var(--muted)}
 .subtle{justify-content:flex-start}
 .text-link,.back{color:var(--accent)}

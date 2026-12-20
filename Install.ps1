@@ -44,7 +44,7 @@ Write-Host '  Where Agents Work Together' -ForegroundColor DarkGray
 Write-Host '==========================================' -ForegroundColor DarkCyan
 Write-Host ''
 
-# 1. 环境检测：Node.js 20+ 与 .NET 8 Desktop Runtime
+# 1. 环境检测：Node.js 22+ 与 .NET 8 Desktop Runtime
 $nodePath = Find-NodeBinary
 $nodeOk = $false
 $nodeVersionText = '未安装'
@@ -54,7 +54,7 @@ if ($nodePath) {
     $nodeVersionText = $verRaw
     if ($verRaw -match '^v(\d+)\.') {
       $major = [int]$matches[1]
-      if ($major -ge 20) { $nodeOk = $true }
+      if ($major -ge 22) { $nodeOk = $true }
     }
   } catch {}
 }
@@ -65,7 +65,7 @@ $hasWinget = [bool](Get-Command winget.exe -ErrorAction SilentlyContinue)
 if ($nodeOk) {
   Write-Ok "Node.js: $nodeVersionText ($nodePath)"
 } else {
-  Write-Warn "Node.js >= 20 未就绪（当前：$nodeVersionText）"
+  Write-Warn "Node.js >= 22 未就绪（当前：$nodeVersionText）"
 }
 
 if ($dotnetOk) {
@@ -95,13 +95,13 @@ if (-not $nodeOk) {
       $nodePath = Find-NodeBinary
       if ($nodePath) {
         $verRaw = (& $nodePath -v 2>$null).Trim()
-        if ($verRaw -match '^v(\d+)\.' -and [int]$matches[1] -ge 20) { $nodeOk = $true }
+        if ($verRaw -match '^v(\d+)\.' -and [int]$matches[1] -ge 22) { $nodeOk = $true }
       }
     }
   }
   if (-not $nodeOk) {
     Write-Host ''
-    Write-Host '请先安装 Node.js 20 LTS 或更高版本后重试：https://nodejs.org/' -ForegroundColor Red
+    Write-Host '请先安装 Node.js 22 LTS 或更高版本后重试：https://nodejs.org/' -ForegroundColor Red
     exit 1
   }
 }

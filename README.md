@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/czj-daniel-knox/tenmor/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/czj-daniel-knox/tenmor/ci.yml?branch=main&style=flat-square&label=CI" /></a>
     <a href="https://github.com/czj-daniel-knox/tenmor/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/czj-daniel-knox/tenmor?style=flat-square&color=7c3aed" /></a>
-    <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D20-10b981?style=flat-square" />
+    <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D22-10b981?style=flat-square" />
     <img alt="Platform" src="https://img.shields.io/badge/desktop-Windows%20x64-0ea5e9?style=flat-square" />
     <img alt="Local First" src="https://img.shields.io/badge/privacy-local--first-f59e0b?style=flat-square" />
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" /></a>
@@ -35,7 +35,7 @@
 | **跨平台 Web 工作台** | 通过本机回环守护进程启动浏览器工作台（仅监听 `127.0.0.1`，一次性随机令牌鉴权） |
 | **MCP 侧栏插件** | 通过标准 MCP stdio 接入支持 MCP 的宿主，在侧栏与独立窗口间实时共享同一会话、草稿、活动流与任务状态 |
 
-支持按需接入你自己的 **Antigravity (ACP)**、**Codex (App Server / CLI)**、**Pi (RPC)**、**任意自定义 ACP Agent**，以及 **OpenAI 兼容 API 模型**（受控审阅顾问，须用户逐次确认发送正文与附件）。
+支持按需接入你自己的 **Antigravity (ACP)**、**Codex (App Server / CLI)**、**Pi (RPC)**、**任意自定义 ACP Agent**，以及 **OpenAI 兼容 API 模型**（受控审阅顾问，采用风险分级授权门禁并记录本地外发审计快照）。
 
 ---
 
@@ -44,14 +44,18 @@
 ### 1. 默认「智能协作」与可追溯的任务交接
 - **目标直达，自动分工**：默认开启「智能协作」。简单问题可由主 Agent 直接答复；复杂任务则按可用成员的能力、权限与依赖关系组织分工、明确交接内容并统一核验交付。
 - **灵活的协作模式**：随时在输入框切换「智能协作 / 派单前确认 / 仅主 Agent」，或在消息开头用 `@成员` 直接指定交办对象（API 顾问仍严格受材料授权门禁保护）。
-- **全链路交接追溯与去重**：活动面板记录每项任务的上游依赖、后续步骤、补问与终审核验；点击任意条目即可跳转对应任务并**定向插话**。无下游依赖的主控收尾任务会自动后置并与终审合并，同时消除重复传递的交接材料（任务编号始终沿用原计划），在多模块开发分工中显著降低跨会话重复上下文重读；简单短题则由主 Agent 直接响应，避免独立会话初始化开销。
-- **受阻保护与受控补问**：成员无法完成交付时以 `【受阻】` 说明原因，下游依赖链自动暂停而独立支线继续推进；向原成员补问前须经用户确认具体成员、任务与问题。
-- **用量透明且不干涉调度**：用量面板如实记录各引擎上报的输入、输出与缓存读取统计，但不干预派单决策、推理强度或核验流程；引擎限流、权限审批与 API 材料授权照常生效。
+- **全链路交接追溯、状态卡贯通与受限并行**：活动面板记录每项任务的上游依赖、后续步骤、补问与终审核验，并汇总**交付证据卡**；右侧**共享状态卡**在每轮自动冻结并按需注入本地成员（可追溯引用字段）；在「只读」与「独立工作树」模式下，无依赖的非主控任务通过就绪队列并发执行（默认并发 2，同成员/同会话永不并发），独立主控收尾任务仍自动汇聚并合并终审。
+- **Diff 行级批注返工与统一工作树**：右侧「变更」面板基于异步 Git `porcelain=v2 -z` 精确解析重命名与中文路径，支持悬停代码行添加行级批注并一键打包派给指定成员返工；「独立工作树」由调度层统一管理，覆盖 Codex (App Server)、Antigravity (ACP) 与 Pi，支持 Patch 导出、冲突预检后应用回主工作区与脏工作树防误删。
+- **受阻保护、一键交接包与多引擎真实额度**：成员受阻或触发限流时支持一键生成可编辑**交接包**转交其他成员；用量面板同步汇总 Codex App Server 与 Antigravity CLI（1.5.22+）真实剩余配额与重置倒计时，且不干预调度决策。
+
+<div align="center">
+  <img src="docs/screenshots/studio-review-worktree.png" alt="榫合 | Tenmor v3.0.0 Diff 行级批注、交付核验与独立工作树界面" width="92%" />
+</div>
 
 ### 2. 「无项目归属」与输入框直达项目切换
 - **紧贴输入框的项目选择器**：项目切换入口位于输入框左部上方，一目了然且点击即弹下拉菜单，支持快速切换最近项目或浏览选择新文件夹。
-- **支持无项目归属（默认工作区）**：不想绑定具体代码仓库时，可直接选择**「无项目归属」**开启通用对话或调研，底层自动落入应用自带 `workspace/` 目录，既保证 Agent 工具正常读写，又不污染你的业务项目列表；左侧栏将其独立收纳于「无项目归属」分组。
-- **空白会话原地切换**：在尚未发消息的空白新会话中切换项目或无项目归属会直接原地更新，不产生废弃空会话；已有对话记录的会话切换时则自动开启新会话，保持上下文干净隔离。
+- **支持无项目归属（按房间物理隔离）**：不想绑定具体代码仓库时，可直接选择**「无项目归属」**开启通用对话或调研，每个自由会话独立落入 `workspace/rooms/<room_id>/`，互不污染且禁止向上穿透读取上层 Git 仓库或外部项目规则；左侧栏将其统一收纳于「无项目归属」分组。
+- **空白会话原地切换**：在尚未发消息的空白新会话中切换项目或无项目归属会直接原地更新，不产生废弃空会话；已有对话记录或底层会话时服务端强制禁止静默切换，自动开启新会话以保持上下文干净隔离。
 
 ### 3. 精致交互与高效阅读体验
 - **统一品牌化视觉与响应式适配**：工作台、MCP 侧栏插件、Windows 窗口标题与系统托盘统一展示 **`榫合 | Tenmor`** 品牌标识，搭配大尺寸高对比图标与深/浅色主题自适应，兼容宽屏三栏桌面端与 320–480px 窄侧栏视图。
@@ -59,9 +63,9 @@
 - **长对话导航与安全本地预览**：支持左侧提问定位短线、悬停预览、消息书签与可搜索「会话目录」；提供结构化 Markdown 渲染、代码高亮及当前项目内本地文件/行号只读预览（严格拦截路径穿越与可执行文件）。
 
 ### 4. 动态权限边界与本地优先安全
-- **能力感知的权限门禁**：按当前会话实际成员动态评估 `按成员权限` / `只读` / `独立工作树` 可用性，后端强制拦截无法落实限制的成员。
-- **API 顾问材料零偷跑**：OpenAI 兼容 API 模型仅接收用户显式勾选并确认的正文和附件快照，不自动外发历史对话、工具输出或本机路径。
-- **数据与密钥本机隔离**：会话、草稿、事件与配置全部保存在本地 `data/`；Windows 下 API 密钥通过 `AgentCollab.Vault` 存入系统凭据库，配置文件不落明文。
+- **能力感知的权限门禁与跨会话写仲裁**：按当前会话实际成员动态评估 `按成员权限` / `只读` / `独立工作树` 可用性，并拦截两个不同会话以可写模式并发修改同一项目。
+- **API 风险分级授权与备忘严格隔离**：用户手写 `@API` 纯文本且无附件/无历史/无状态卡时可直接发送并落盘本地脱敏审计快照；凡携带附件、历史上下文、共享状态卡或由主控派单/重试/改投均强制弹出材料确认卡；个人「备忘」与用户草稿严格隔离在 UI 视图内，绝不暴露给 MCP 模型工具。
+- **数据、凭据与多用途能力令牌隔离**：本地服务按桌面、侧栏与 MCP 拆分三类最小权限能力令牌；MCP 长任务支持短同步等待与异步回执查询（`collab_dispatch_status`），所有受管理子进程全路径屏蔽协作室 MCP 并拦截递归派单；Windows 下 API 密钥通过 `AgentCollab.Vault` 存入系统凭据库，配置文件不落明文。
 
 ---
 
@@ -97,14 +101,14 @@ tenmor/
 
 ### 环境要求
 
-- **Node.js >= 20**（推荐 Node.js 22+）
+- **Node.js >= 22**
 - *可选*：**.NET 8 Windows Desktop Runtime**（运行预编译 Windows 桌面端 `AgentCollab.exe` 时需要）
 - *可选*：**.NET 8 SDK**（仅从源码自行编译 `AgentCollab.exe` 时需要）
 
 ### 方式一：Windows 一键安装（推荐，免编译）
 
-1. 前往 [Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 Windows 发行包（如 **`Tenmor-v2.1.0-win-x64.zip`**，可用同页 `SHA256SUMS.txt` 校验）；
-2. 解压到本地目录，双击 **`Install.cmd`**（自动检测 Node.js 20+ 与 .NET 8 Desktop Runtime，支持 `winget` 一键补齐，默认安装到 `%LOCALAPPDATA%\Tenmor` 并创建桌面/开始菜单快捷方式；覆盖升级自动保留已有 `data/` 数据）；
+1. 前往 [Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 Windows 发行包（如 **`Tenmor-v3.0.0-win-x64.zip`**，可用同页 `SHA256SUMS.txt` 校验）；
+2. 解压到本地目录，双击 **`Install.cmd`**（自动检测 Node.js 22+ 与 .NET 8 Desktop Runtime，支持 `winget` 一键补齐，默认安装到 `%LOCALAPPDATA%\Tenmor` 并创建桌面/开始菜单快捷方式；覆盖升级自动保留已有 `data/` 数据）；
 3. 也可解压后直接双击 `AgentCollab.exe` 便携运行；如需卸载，运行 `Uninstall.cmd`（默认保留 `data/`）。
 
 > 暂未安装 .NET 8 Desktop Runtime？安装后仍可直接执行 `npm run start:web` 在浏览器使用。
@@ -188,7 +192,7 @@ node studio/bin/start-web.mjs --dry-run
 - MCP 工具与子 Agent 会话默认隔离：禁止子 Agent 递归调用协作室派单，禁止模型访问用户草稿或越界本地文件。
 - API 模型采用「材料确认门禁」：未获用户明确勾选与批准前零外发。
 - `.gitignore` 已默认排除 `data/`、`cache/`、`runtime/`、`logs/`、`temp/`、`tools/`、`backups/`、`*.exe`、`*.dll`、`.env*` 与密钥文件。
-- 发现安全问题请参考 [SECURITY.md](SECURITY.md) 私下反馈；欢迎通过 [Discussions](https://github.com/czj-daniel-knox/tenmor/discussions) 交流使用技巧与建议，或通过 [Issues](https://github.com/czj-daniel-knox/tenmor/issues) 反馈 Bug。
+- **隐私与更新日志**：完整版本演进请见 [CHANGELOG.md](CHANGELOG.md)；安全问题请参考 [SECURITY.md](SECURITY.md) 私下反馈；欢迎通过 [Discussions](https://github.com/czj-daniel-knox/tenmor/discussions) 交流使用技巧与建议，或通过 [Issues](https://github.com/czj-daniel-knox/tenmor/issues) 反馈 Bug。
 
 ---
 

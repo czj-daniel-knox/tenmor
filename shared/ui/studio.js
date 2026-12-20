@@ -17,8 +17,8 @@ function save(key,value) {
 }
 export async function mount(bridge) {
  const dark=matchMedia('(prefers-color-scheme: dark)');
- const s={...bridge,saved,save,online:true,room:null,threads:[],connections:[],usage:[],workspaces:[],watches:[],attention:new Set(),closed:new Set(),
-   navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],
+ const s={...bridge,saved,save,online:true,room:null,threads:[],connections:[],usage:[],pending:[],workspaces:[],watches:[],attention:new Set(),closed:new Set(),
+   navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],annDraft:null,projectRules:null,reviewTarget:'',activeWorktree:'',
    memo:false,files:[],modal:'',menu:'',pinnedScroll:true,lastId:'',config:{},requesting:false,
    get id(){return this.room?.thread.thread_id||'';},get thread(){return this.room?.thread;},
    get small(){return this.plugin||innerWidth<820;},get members(){return this.thread?.participants||[];},
@@ -94,8 +94,9 @@ export async function mount(bridge) {
   shell.classList.toggle('has-nav',s.navOpen);
   shell.classList.toggle('has-panel',!!s.panel);
   shell.classList.toggle('blank',!s.messages.length&&!s.runs.length);
-  shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',244)),Math.max(204,innerWidth*.31))+'px');
-  shell.style.setProperty('--right',Math.min(Math.max(298,saved('right',360)),Math.max(300,innerWidth-(s.navOpen&&!narrow?670:415)))+'px');
+  shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',244)),Math.max(204,innerWidth*.28))+'px');
+  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(244,innerWidth*.22)+460:420));
+  shell.style.setProperty('--right',Math.min(Math.max(298,saved('right',360)),maxRight)+'px');
   replace('#header',header(s));
  };
  s.drawNav=()=>{
@@ -162,7 +163,7 @@ export async function mount(bridge) {
    navigation++;
    s.extra=[];
    if(s.id){const a=s.readAnchor();if(a)positions.set(s.id,a);else positions.delete(s.id);}
-   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];
+   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.annDraft=null;s.projectRules=null;s.activeWorktree='';
    if(s.small) {s.panel='';s.navOpen=false;}
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';
    if(s.id) save('room',s.id);
@@ -201,6 +202,7 @@ export async function mount(bridge) {
    const data=await s.api('bootstrap',{id});
    if(turn!==navigation)return data.cursor;
    s.threads=data.threads;s.connections=data.connections;s.config=data.config;s.workspaces=data.workspaces;s.watches=data.watches;
+   if(Array.isArray(data.pending))s.pending=data.pending;
    if(data.usage?.length)s.usage=data.usage;
    s.applyTheme();
    if(!s.id||data.room?.thread.thread_id!==s.id) s.showRoom(data.room);
@@ -232,9 +234,15 @@ export async function mount(bridge) {
    }
    if(type==='run'){
     if(d.run.status==='attention')s.attention.add(id);else s.attention.delete(id);
+    s.api('pending.list').then(list=>{s.pending=list;s.drawNav();}).catch(()=>{});
     if(id!==s.id){s.drawNav();return;}
    }
    if(id!==s.id||!s.room)return;
+   if(type==='review'){
+     s.room.annotations=d.annotations||[];
+     if(s.panel==='diff')s.drawPanel();
+     return;
+   }
    if(type==='message'){
      if(!s.messages.some(m=>m.id===d.message.id))s.messages.push(d.message);
      s.drawChat();s.compose();
