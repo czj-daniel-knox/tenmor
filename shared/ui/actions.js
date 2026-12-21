@@ -102,7 +102,7 @@ export function mountActions(s) {
      const parts=[];
      const pend=(s.pending||[]).filter(p=>(p.thread_title+' '+p.task_title+' '+p.member_name+' '+p.detail).toLowerCase().includes(q));
      if(pend.length){
-       parts.push('<div class="palette-group">待我处理</div>'+pend.slice(0,5).map(p=>`<button type="button" class="pending-card" ${act('jump-task',p.thread_id+':'+p.task_id)}>${avatar(p.member_kind,22)}<div class="grow"><strong>${h(p.thread_title)} · ${h(p.member_name)}</strong><small>${h(p.task_title)}${p.detail?' — '+h(p.detail):''}</small></div><small class="warn">${h(label(p.status))}</small></button>`).join(''));
+       parts.push('<div class="palette-group">待我处理</div>'+pend.slice(0,5).map(p=>`<button type="button" class="pending-card" ${act('jump-task',p.thread_id+':'+p.task_id)}>${avatar(p,22,s)}<div class="grow"><strong>${h(p.thread_title)} · ${h(p.member_name)}</strong><small>${h(p.task_title)}${p.detail?' — '+h(p.detail):''}</small></div><small class="warn">${h(label(p.status))}</small></button>`).join(''));
      }
      const rooms=s.threads.filter(t=>!t.archived&&(t.title+' '+t.workspace).toLowerCase().includes(q)).slice(0,8);
      if(rooms.length){
@@ -110,7 +110,7 @@ export function mountActions(s) {
      }
      const mems=s.members.filter(m=>m.name.toLowerCase().includes(q));
      if(mems.length&&q){
-       parts.push('<div class="palette-group">当前会话成员（点击 @ 提及）</div>'+mems.map(m=>`<button type="button" class="row" ${act('mention',m.id)}>${avatar(m.kind,19)}<span class="grow clip">@${h(m.name)}</span><small>${m.kind==='api'?'API 顾问':'本地'}</small></button>`).join(''));
+       parts.push('<div class="palette-group">当前会话成员（点击 @ 提及）</div>'+mems.map(m=>`<button type="button" class="row" ${act('mention',m.id)}>${avatar(m,19,s)}<span class="grow clip">@${h(m.name)}</span><small>${m.kind==='api'?'API 顾问':'本地'}</small></button>`).join(''));
      }
      const cmds=quickCmds.filter(c=>(c.name+' '+c.keys).toLowerCase().includes(q));
      if(cmds.length){
@@ -123,7 +123,7 @@ export function mountActions(s) {
    const list=await s.api('pending.list').catch(()=>s.pending||[]);
    s.pending=list;s.drawNav();
    const body=list.length
-     ? list.map(p=>`<button type="button" class="pending-card" ${act('jump-task',p.thread_id+':'+p.task_id)}>${avatar(p.member_kind,24)}<div class="grow"><div class="pending-card-head"><strong>${h(p.thread_title)}</strong><span class="member-chip">${h(p.member_name)}</span><span class="status-pill ${h(p.status)}">${h(label(p.status))}</span></div><small>${h(p.task_title)}</small>${p.detail?`<small class="warn">${h(p.detail)}</small>`:''}</div><small>${h(when(p.updated_at))}</small></button>`).join('')
+     ? list.map(p=>`<button type="button" class="pending-card" ${act('jump-task',p.thread_id+':'+p.task_id)}>${avatar(p,24,s)}<div class="grow"><div class="pending-card-head"><strong>${h(p.thread_title)}</strong><span class="member-chip">${h(p.member_name)}</span><span class="status-pill ${h(p.status)}">${h(label(p.status))}</span></div><small>${h(p.task_title)}</small>${p.detail?`<small class="warn">${h(p.detail)}</small>`:''}</div><small>${h(when(p.updated_at))}</small></button>`).join('')
      : empty('CircleCheck','所有协作项均已处理','当有权限审批、材料确认、受阻或限流项时，会集中显示在这里。');
    s.dialog('pending-center','待我处理中心',body);
  };
@@ -136,7 +136,7 @@ export function mountActions(s) {
  s.peopleMenu=(el,q='')=>{
    const filtered=s.members.filter(p=>p.name.toLowerCase().startsWith(q.toLowerCase()));
    if(!filtered.length){s.closeMenu();return;}
-   s.pop(el,'<h5>直接发给</h5>'+filtered.map(p=>`<button class="row" ${act('mention',p.id)}>${avatar(p.kind,20)}<span class="grow clip">${h(p.name)}</span><small>${p.kind==='api'?'仅审阅':p.id===s.thread.lead_id?'主 Agent':'本地'}</small></button>`).join(''),'','mention');
+   s.pop(el,'<h5>直接发给</h5>'+filtered.map(p=>`<button class="row" ${act('mention',p.id)}>${avatar(p,20,s)}<span class="grow clip">${h(p.name)}</span><small>${p.kind==='api'?'仅审阅':p.id===s.thread.lead_id?'主 Agent':'本地'}</small></button>`).join(''),'','mention');
  };
  const applyWorkspace=async(workspace,unassigned=false,extra={})=>{
    s.closeAll();

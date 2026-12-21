@@ -4,6 +4,7 @@ import codexDark from './agents/codex-unplated.png';
 import codexLight from './agents/codex-lightunplated.png';
 import antigravityIcon from './agents/antigravity.png';
 import piIcon from './agents/pi.svg';
+import deepseekIcon from './agents/deepseek.svg';
 import brandIcon from './brand-icon.png';
 import {Bookmark,BookmarkCheck,ChevronsUpDown,PanelLeft,PanelRight,Search,ChevronDown,ChevronRight,ChevronLeft,ChevronUp,Plus,SquarePen,ArrowUp,Square,X,
   FolderOpen,Folder,Settings,Users,UserPlus,Check,CircleCheck,Archive,ArchiveRestore,Clipboard,Copy,Quote,Ellipsis,
@@ -81,7 +82,15 @@ export const logo=(size=26)=>`<img class="brand" width="${size}" height="${size}
 export const brandName='榫合 <span class="brand-divider" aria-hidden="true">|</span> Tenmor';
 export const navWordmark='<strong class="brand-wordmark" aria-label="榫合 | Tenmor"><span class="bw-zh">榫合</span><span class="bw-bar" aria-hidden="true"></span><span class="bw-en">Tenmor</span></strong>';
 export const greetingLockup=`<div class="greeting-brand"><h1 class="sr-only">榫合 | Tenmor</h1><svg class="greeting-lockup" viewBox="0 0 600 124" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="榫合 | Tenmor — Agent 协作室 · Where Agents Work Together"><defs><linearGradient id="tenmor-g-zh" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#3E36C8"/><stop offset="55%" stop-color="#6E40B8"/><stop offset="100%" stop-color="#A64690"/></linearGradient><linearGradient id="tenmor-g-bar" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#F2B16D"/><stop offset="50%" stop-color="#DF7E95"/><stop offset="100%" stop-color="#A472C9"/></linearGradient><linearGradient id="tenmor-g-en" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F38D44"/><stop offset="28%" stop-color="#EB577E"/><stop offset="62%" stop-color="#7568DE"/><stop offset="100%" stop-color="#15B0A0"/></linearGradient></defs><text x="122" y="62" font-family="'Microsoft YaHei UI','PingFang SC',sans-serif" font-size="48" font-weight="800" fill="url(#tenmor-g-zh)" letter-spacing="2">榫合</text><rect x="240" y="14" width="3.2" height="52" rx="1.6" fill="url(#tenmor-g-bar)"/><text x="256" y="64" font-family="'Segoe Script','Brush Script MT','Lucida Handwriting',cursive" font-size="53" font-weight="700" font-style="italic" fill="url(#tenmor-g-en)" letter-spacing="-0.8">Tenmor</text><g transform="translate(46,87)"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z" fill="#A78BFA" opacity="0.9"/><path d="M27 -4 L28.4 0.6 L33 2 L28.4 3.4 L27 8 L25.6 3.4 L21 2 L25.6 0.6 Z" fill="#FDBA74" opacity="0.92"/><circle cx="24" cy="20" r="2.2" fill="#5EEAD4" opacity="0.88"/></g><text x="300" y="104" text-anchor="middle" font-family="'Microsoft YaHei UI','Segoe UI',sans-serif" font-size="18.5" font-weight="500" fill="currentColor" letter-spacing="0.4">Agent 协作室 · Where Agents Work Together</text><g transform="translate(522,85)"><path d="M18 2 L20.8 11.2 L30 14 L20.8 16.8 L18 26 L15.2 16.8 L6 14 L15.2 11.2 Z" fill="#FDBA74" opacity="0.92"/><path d="M5 -2 L6.3 2.2 L10.5 3.5 L6.3 4.8 L5 9 L3.7 4.8 L-0.5 3.5 L3.7 2.2 Z" fill="#A78BFA" opacity="0.85"/><path d="M6 19 L7.1 22.6 L10.6 23.7 L7.1 24.8 L6 28.4 L4.9 24.8 L1.4 23.7 L4.9 22.6 Z" fill="#5EEAD4" opacity="0.9"/></g></svg></div>`;
-export function avatar(kind,size=24) {
+export function avatar(agent,size=24,s) {
+  // Look up the connection, not the editable nickname or a model used by another engine.
+  const kind=typeof agent==='string'?agent:agent?.sender||agent?.member_kind||agent?.kind;
+  const id=agent?.member_id||agent?.participant_id;
+  const participant=id?s?.members.find(p=>p.id===id):agent;
+  const conn=s?.conn(participant)||agent;
+  const brand=[conn?.id,conn?.name,conn?.member_name,conn?.source,conn?.executable?.split(/[\\/]/).pop()].join(' ');
+  if((kind==='acp'||kind==='api')&&/\b(?:deepseek|dsh)\b/i.test(brand))
+    return `<span class="avatar installed deepseek" style="--sz:${size}px" aria-hidden="true"><img src="${h(deepseekIcon)}" alt=""></span>`;
   const icon=kind==='codex'?`<img class="for-light" src="${h(codexLight)}" alt=""><img class="for-dark" src="${h(codexDark)}" alt="">`:
     kind==='antigravity'||kind==='pi'?`<img src="${h(kind==='pi'?piIcon:antigravityIcon)}" alt="">`:'';
   if(icon)return `<span class="avatar installed ${h(kind)}" style="--sz:${size}px" aria-hidden="true">${icon}</span>`;

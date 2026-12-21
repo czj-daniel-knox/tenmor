@@ -8,7 +8,7 @@ const key=(s,k)=>`<button ${act('switch',k)} role="switch" aria-checked="${!!s.c
 const stateLabel=c=>c.disabled?'已停用':({ready:'已连接',unknown:'待检测',detected:'已发现',missing:'未安装',error:'连接失败',login:'需登录'})[c.status]||'待配置';
 function connectionItem(c,s) {
  return `<div class="connection">
-  <div class="connection-head">${avatar(c.kind,29)}
+  <div class="connection-head">${avatar(c,29)}
    <div class="grow clip"><strong>${h(c.name)}</strong>
     <small class="clip">${h(c.kind==='api'?c.url:c.source||'本地 Agent')}${c.hasKey?' · ••••••••':''}</small></div>
    <small class="conn-state ${!c.disabled&&c.status==='ready'?'ready':''}">${h(stateLabel(c))}</small>
@@ -104,7 +104,7 @@ export function discoverResultsHtml(items=[],loading=false) {
              : '';
    return `<div class="disc-card ${item.detected&&item.supported?'hit':''}">
      <div class="disc-head">
-       <strong>${h(item.name)}</strong>
+       ${avatar(item,20)}<strong>${h(item.name)}</strong>
        <span class="disc-proto">${h(item.protocol||'ACP')}</span>
        ${tag}
        <span class="grow"></span>

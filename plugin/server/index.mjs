@@ -1516,7 +1516,7 @@ server.registerTool('collab_workspace',{
 },async({action,payload})=>{
   try {
     const result=await callService(cli.dataDir,action,payload||{},'plugin');
-    return {content:[],structuredContent:Array.isArray(result)?{items:result}:result};
+    return {content:[],structuredContent:Array.isArray(result)?{tenmorArray:true,items:result}:result};
   } catch(e) {return {content:[{type:'text',text:e.message}],isError:true};}
 });
 server.registerTool('collab_members',{

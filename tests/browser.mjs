@@ -43,6 +43,11 @@ async function validate() {
    assert.equal(instance.store.getThread(instance.id).workspace,project);
    await click(page,'members');await see(page,'本次会话成员');
    await click(page,'add-member');
+   for(const id of ['deepseek-harness','api-chat']){
+     const whale=page.locator('[data-a="join"][data-v="'+id+'"] .avatar.deepseek img');
+     await whale.waitFor();
+     assert.ok(await whale.evaluate(async img=>{await img.decode();return img.naturalWidth>0;}));
+   }
    await page.locator('[data-a="join"][data-v="codex"]').click();
    await see(page,'Codex 2');
    await page.locator('[data-a="rename-member"]').last().click();

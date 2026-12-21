@@ -14,7 +14,11 @@ async function api(action,payload={}) {
   if(r.isError) throw new Error(r.content?.[0]?.text||'请重新加载插件');
   const output=r.structuredContent;
   if(!output)throw new Error('请在 Antigravity 中重新加载协作室插件');
-  return ['skills','files','workspaces','codex.sessions','watch.list','watch.add','watch.cancel','watch.check','messages'].includes(action)?output.items:output;
+  // Distinguish a wrapped array from objects with their own items (side chat, usage).
+  if(output.tenmorArray===true&&Array.isArray(output.items))return output.items;
+  const legacy=['skills','files','workspaces','codex.sessions','watch.list','watch.add','watch.cancel','watch.check','messages',
+    'pending.list','worktree.list','review.list','projects','status','agent.discover'];
+  return legacy.includes(action)&&Object.keys(output).length===1&&Array.isArray(output.items)?output.items:output;
 }
 async function watch(cursor,update,state) {
   const poll=async()=>{

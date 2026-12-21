@@ -32,10 +32,10 @@ try{
  assert.ok(await page.locator('.prose a[href^="https"]').count());
  assert.ok(await page.locator('.prose strong').count()>=4);
  await page.getByRole('button',{name:'会话模块',exact:true}).click();
- await page.waitForSelector('.ref-preview .line-selected');assert.match(await page.locator('.line-selected').innerText(),/const ok/);
+ await page.waitForSelector('#panel-body .viewer-code .line-selected');assert.match(await page.locator('.line-selected').innerText(),/const ok/);
  await screen(page,'source');await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'打开验证记录',exact:true}).click();
- await page.waitForSelector('.ref-preview');await page.keyboard.press('Escape');
+ await page.locator('#panel-body .viewer-md').filter({hasText:'测试通过'}).waitFor();await page.keyboard.press('Escape');
  const first=page.locator('.rail-tick').first();
  await page.locator('#composer').focus();await first.hover();await page.waitForSelector('#outline-card:not([hidden])');
  assert.ok((await page.locator('#outline-card').innerText()).includes('梳理现有登录'));
@@ -53,9 +53,10 @@ try{
  await click(page,'end');await page.waitForTimeout(300);assert.ok(await top()>400);
  await click(page,'permission');await page.waitForSelector('.capability');
  await screen(page,'permissions');
- await page.locator('[data-a=set-permission][data-v=read-only]').click();
- await page.locator('#caption .warn').waitFor();
- await click(page,'permission');await page.locator('[data-a=set-permission][data-v=workspace-write]').click();
+ await page.locator('[data-a=set-permission-preset][data-v=read-only]').click();
+ await page.locator('.perms.warn').filter({hasText:'只读审查'}).waitFor();
+ await click(page,'permission');await page.locator('[data-a=set-permission-preset][data-v=standard]').click();
+ await page.locator('.perms').filter({hasText:'标准审批'}).waitFor();
  await click(page,'strategy');
  await page.locator('[data-a=set-strategy][data-v=auto]').filter({hasText:'智能协作'}).waitFor();
  await screen(page,'strategy-options');

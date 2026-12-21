@@ -196,7 +196,7 @@ export async function mount(bridge) {
    s.extra=[];
    s.clearSelectionUi?.();
    if(s.id){const a=s.readAnchor();if(a)positions.set(s.id,a);else positions.delete(s.id);}
-   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.viewer=null;s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
+   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
    if(s.panel==='viewer') s.panel=s.lastPanel||'';
    if(s.small) {s.panel='';s.navOpen=false;}
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';

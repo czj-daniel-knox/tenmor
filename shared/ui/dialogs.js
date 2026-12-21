@@ -74,7 +74,7 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
  s.showMembers=()=>{
    s.dialog('members','本次会话成员',`<div class="member-list">${s.members.map(p=>{
      const c=s.conn(p),lead=s.thread.lead_id===p.id;
-     return `<div class="member-line">${avatar(p.kind,30)}
+     return `<div class="member-line">${avatar(p,30,s)}
        <div class="grow"><div class="person-name"><strong class="clip">${h(p.name)}</strong>${lead?'<small>主 Agent</small>':p.id===s.thread.pending_lead_id?'<small>下一轮主持</small>':''}${B('rename-member','Pencil','修改称呼',p.id,'tiny','',13)}</div>
        <button class="member-model" ${act('member-model',p.id)}><span class="clip">${h(!c||c.disabled?'连接已移除':(p.name!==c.name?c.name+' · ':'')+modelFull(p,c))}</span>${I('ChevronDown',12)}</button>
        ${p.kind==='api'?'<small>API 模型 · 仅提供分析与建议</small>':''}
@@ -97,7 +97,7 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
    const listHtml=`<h5>${h(c.name)} · 可用模型</h5>
     <div class="model-scroll">${list.map((m,i)=>{
       const active=m.id===p?.model,hasLevels=!!m.levels?.length;
-      return `<button type="button" class="model-item ${active?'active-model':''}" ${act('model-item',i)} data-idx="${i}" title="${h(m.id)}">${avatar(c.kind,17)}<span class="clip grow">${h(m.name||m.id)}</span>${active&&curEffort?'<small class="cur-effort">'+h(effortLabel(m,curEffort))+'</small>':''}${checked(active)}${hasLevels?arrow:''}</button>`;
+      return `<button type="button" class="model-item ${active?'active-model':''}" ${act('model-item',i)} data-idx="${i}" title="${h(m.id)}">${avatar(c,17,s)}<span class="clip grow">${h(m.name||m.id)}</span>${active&&curEffort?'<small class="cur-effort">'+h(effortLabel(m,curEffort))+'</small>':''}${checked(active)}${hasLevels?arrow:''}</button>`;
     }).join('')||'<p class="hint">没有可用模型，请先在设置中检测连接。</p>'}</div>
     ${row('connections','SlidersHorizontal','管理连接')+(!isDefault&&['codex','antigravity'].includes(c.kind)?row('usage','Activity','查看剩余额度'):'')}`;
    const menu=s.pop(el,listHtml,'model-pop','models');
@@ -220,7 +220,7 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
  Object.assign(s.a,{
   'close-dialog':()=>s.closeDialog(),confirm:async()=>{s.closeDialog();await s.confirmAction();},
   members:async()=>{await s.ensure();s.showMembers();},
-  'add-member':(_,el)=>s.pop(el,'<h5>添加成员</h5>'+s.connections.filter(c=>!c.disabled).map(c=>`<button class="row" ${act('join',c.id)}>${avatar(c.kind,19)}<span class="grow clip">${h(c.name)}</span><small>${c.kind==='api'?'API':'本机'}</small>${I('Plus',14)}</button>`).join('')+'<hr>'+row('connections','Plug','管理连接')),
+  'add-member':(_,el)=>s.pop(el,'<h5>添加成员</h5>'+s.connections.filter(c=>!c.disabled).map(c=>`<button class="row" ${act('join',c.id)}>${avatar(c,19,s)}<span class="grow clip">${h(c.name)}</span><small>${c.kind==='api'?'API':'本机'}</small>${I('Plus',14)}</button>`).join('')+'<hr>'+row('connections','Plug','管理连接')),
   join:id=>s.changeMember({action:'add',connection_id:id}),
   'rename-member':id=>s.rename('修改会话内的称呼',s.members.find(p=>p.id===id).name,name=>s.changeMember({action:'update',member_id:id,name})),
   'member-more':(id,el)=>{
