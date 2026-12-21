@@ -248,24 +248,24 @@ export function listKnownWorkspaces(store) {
 /**
  * 异步执行 git 命令（不阻塞主线程事件循环）。
  */
-export async function runGitAsync(cwd, args, timeout = 8000) {
+export async function runGitAsync(cwd, args, timeout = 8000, encoding = 'utf8') {
   try {
     const { stdout, stderr } = await execFileAsync(
       'git',
       ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', '--literal-pathspecs', ...args],
       {
         cwd,
-        encoding: 'utf8',
+        encoding,
         windowsHide: true,
         timeout,
         maxBuffer: 8 * 1024 * 1024,
       },
     );
-    return { status: 0, stdout: stdout || '', stderr: stderr || '' };
+    return { status: 0, stdout: stdout ?? '', stderr: String(stderr || '') };
   } catch (err) {
     return {
-      status: typeof err.code === 'number' ? err.code : 1,
-      stdout: typeof err.stdout === 'string' ? err.stdout : '',
+      status: typeof err.code === 'number' ? err.code : -1,
+      stdout: err.stdout ?? '',
       stderr: typeof err.stderr === 'string' ? err.stderr : err.message || '',
     };
   }
@@ -287,14 +287,14 @@ export function parsePorcelainV2Z(raw) {
       if (p) entries.push({ status: '??', path: p, old_path: '' });
     } else if (tag === '1') {
       // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-      const m = entry.match(/^1\s+(\S{2})\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([\s\S]+)$/);
+      const m = entry.match(/^1\s+(\S{2})\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+ ([\s\S]+)$/);
       if (m) {
         const code = m[1].replace(/\./g, '') || 'M';
         entries.push({ status: code, path: m[2], old_path: '' });
       }
     } else if (tag === '2') {
       // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>
-      const m = entry.match(/^2\s+(\S{2})\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([\s\S]+)$/);
+      const m = entry.match(/^2\s+(\S{2})\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+ ([\s\S]+)$/);
       const origPath = tokens[++i] || '';
       if (m) {
         const code = m[1].replace(/\./g, '') || 'R';
@@ -302,7 +302,7 @@ export function parsePorcelainV2Z(raw) {
       }
     } else if (tag === 'u') {
       // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
-      const m = entry.match(/^u\s+(\S{2})\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([\s\S]+)$/);
+      const m = entry.match(/^u\s+(\S{2})\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+ ([\s\S]+)$/);
       if (m) entries.push({ status: 'U', path: m[2], old_path: '' });
     }
   }
@@ -383,7 +383,7 @@ export async function getWorkspaceDiffAsync(cwd, targetFile = '', { full = false
       if (fields.length >= 3) {
         const added = fields[0] === '-' ? 0 : Number(fields[0]) || 0;
         const removed = fields[1] === '-' ? 0 : Number(fields[1]) || 0;
-        let filePath = fields[2];
+        let filePath = fields.slice(2).join('\t');
         if (!filePath && i + 2 < parts.length) {
           // rename format in -z: <add>\t<del>\t\0<old>\0<new>
           i += 2;
@@ -423,30 +423,30 @@ export async function getWorkspaceDiffAsync(cwd, targetFile = '', { full = false
         const realRoot = await fsp.realpath(repoRoot);
         const realAbs = await fsp.realpath(abs);
         if (path.relative(realRoot, realAbs).startsWith('..')) throw Error('escape');
-        const rawContent = await fsp.readFile(abs, 'utf8');
-        if (rawContent.includes('\0')) throw Error('binary');
+        const added = await runGitAsync(repoRoot, ['diff', '--no-ext-diff', '--no-textconv', '--no-index', '--', '/dev/null', chosen]);
+        if (added.status !== 1 || !added.stdout) throw Error('diff failed');
         const cap = full ? 180000 : 20000;
-        truncated = rawContent.length > cap;
-        const body = rawContent.slice(0, cap);
-        const addedLines = body.split(/\r?\n/).map((l) => `+${l}`).join('\n');
-        diffText = `--- /dev/null\n+++ b/${chosen}\n@@ -0,0 +1,${body.split(/\r?\n/).length} @@\n${addedLines}`;
-        if (truncated) diffText += '\n...（新增文件较长，当前展示前部预览；附加材料或批注时可读取完整内容）';
+        truncated = added.stdout.length > cap;
+        diffText = added.stdout.slice(0, cap);
+        if (truncated) diffText += '\n...（新增文件较长，当前仅展示前部预览）';
       } catch {
-        diffText = '[二进制或不可读的新增文件]';
+        truncated = true;
+        diffText = '[超出预览限制或无法读取的新增文件]';
       }
     } else {
       const diffArgs = hasHead
         ? ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', chosen]
         : ['diff', '--no-ext-diff', '--no-textconv', '--', chosen];
-      let dfRes = await runGitAsync(repoRoot, diffArgs);
-      let rawDiff = (dfRes.stdout || '').trim();
+      const dfRes = await runGitAsync(repoRoot, diffArgs);
+      if (dfRes.status !== 0) throw Error('无法完整读取 Git Diff，请检查文件大小或仓库状态');
+      let rawDiff = (dfRes.stdout || '');
       if (!rawDiff && hasHead) {
         const plain = await runGitAsync(repoRoot, ['diff', '--no-ext-diff', '--no-textconv', '--', chosen]);
-        rawDiff = (plain.stdout || '').trim();
+        rawDiff = (plain.stdout || '');
       }
       if (!rawDiff) {
         const staged = await runGitAsync(repoRoot, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', chosen]);
-        rawDiff = (staged.stdout || '').trim();
+        rawDiff = (staged.stdout || '');
       }
       const cap = full ? 240000 : 32000;
       if (rawDiff.length > cap) {
@@ -493,7 +493,7 @@ export function getWorkspaceDiff(cwd, targetFile = '') {
   let diffText = '';
   if (chosen) {
     const df = runSync(['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', chosen]);
-    diffText = (df.stdout || '').trim().slice(0, 24000);
+    diffText = (df.stdout || '').slice(0, 24000);
   }
   return { is_git: true, files, selected_file: chosen, diff: diffText || (files.length ? '该文件暂无文本 Diff' : '工作区干净'), stat: '' };
 }

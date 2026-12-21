@@ -60,7 +60,7 @@ export function header(s) {
  const t=s.thread, count=s.tasks().filter(t=>t.status==='attention').length;
  const dirs=workspaceDirs(s,t);
  const projTitle=isUnassigned(s,t)?'无项目归属 · 默认工作区：'+(t?.workspace||s.config.app_workspace||s.config.default_workspace):(dirs.length>1?`${workspaceLabel(s,t)}（${dirs.length} 个文件夹）\n`+dirs.join('\n'):t?.workspace);
- const people=`<button class="people" ${act('members')} title="本次会话成员" aria-label="本次会话成员">${s.members.slice(0,4).map(p=>avatar(p.kind,24)).join('')}<span class="avatar more">${s.members.length>4?'+'+(s.members.length-4):I('Plus',14)}</span></button>`;
+ const people=`<button class="people" ${act('members')} title="本次会话成员" aria-label="本次会话成员">${s.members.slice(0,4).map(p=>avatar(p,24,s)).join('')}<span class="avatar more">${s.members.length>4?'+'+(s.members.length-4):I('Plus',14)}</span></button>`;
  return `<div class="crumbs">${s.plugin?B('nav','Menu','切换会话'):s.navOpen&&!s.small?'':B('nav','PanelLeft','打开导航')}
    <button class="crumb-project" ${act('workspace-menu')} title="${h(projTitle)}">${h(workspaceLabel(s,t))}</button><span class="slash">/</span>
    <button class="thread-title" ${act(s.plugin?'nav':'thread-menu',s.id)}><span class="clip">${h(t?.title||'新会话')}</span>${I('ChevronDown',13)}</button></div>
@@ -78,7 +78,7 @@ export function toolbar(s) {
  const m=c?.models?.find(x=>x.id===p?.model), effort=effectiveEffort(p,c);
  return `<div class="compose-left">
    ${B('add','Plus','添加文件、技能或引用','','add', '',19)}
-   <button class="model-btn compact" ${act('model',p?.id)} title="${h(modelFull(p,c))}">${avatar(p?.kind||'antigravity',17)}<span class="clip">${h(modelName(p,c))}</span>
+   <button class="model-btn compact" ${act('model',p?.id)} title="${h(modelFull(p,c))}">${avatar(c||p||'antigravity',17,s)}<span class="clip">${h(modelName(p,c))}</span>
    ${effort?'<small>'+h(effortLabel(m,effort))+'</small>':''}${I('ChevronDown',12)}</button>
    ${B('members','Users','选择成员','','compact members-btn','成员')}
    ${strategyButton(s)}
@@ -132,7 +132,7 @@ export function message(s,m,last) {
   ? `<div class="msg-quotes">${m.quotes.map(q=>`<details class="msg-quote-item"><summary>${I('Quote',12)}<span class="clip">${h(q.author?q.author+'：':'')}${h(String(q.excerpt||'').replace(/\s+/g,' ').slice(0,72))}</span>${q.comment?'<em class="quote-has-note">含批注</em>':''}</summary><div class="msg-quote-body"><p>${h(q.excerpt)}</p>${q.comment?`<small>批注：${h(q.comment)}</small>`:''}</div></details>`).join('')}</div>`
   : '';
  return `<article class="message ${kind} ${memo?'memo':''} ${!mine&&!first?'continued':''}" data-msg="${h(m.id)}">
-  ${first?`<header>${m.sender==='system'?logo(18):avatar(m.sender,21)}<b>${h(who)}</b>${m.model?`<span class="model-hint clip">${h(m.model)}</span>`:''}</header>`:''}
+  ${first?`<header>${m.sender==='system'?logo(18):avatar(m,21,s)}<b>${h(who)}</b>${m.model?`<span class="model-hint clip">${h(m.model)}</span>`:''}</header>`:''}
   ${memo?`<div class="memo-mark">${I('StickyNote',13)} 仅备忘</div>`:''}
   ${quotesHtml}
   ${m.attachments?.length?`<div class="file-chips">${m.attachments.map(a=>typeof a==='object'?B('preview','FileText',a.name,a.id,'chip',a.name):'').join('')}</div>`:''}

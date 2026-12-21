@@ -31,7 +31,7 @@ export function permissionMenu(s){
     const c=s.conn(p),effAp=effectiveApproval(p,s.thread,s.config),a=capability(p,mode,c,effAp);
     const canOverride=p.kind!=='api'&&!(p.kind==='antigravity'&&(p.driver==='desktop'||(!p.driver&&c?.transport==='desktop')));
     const curVal=p.approval_policy||'inherit';
-    return `<div class="capability">${avatar(p.kind,18)}<div class="grow">
+    return `<div class="capability">${avatar(p,18,s)}<div class="grow">
       <div class="cap-head"><b>${h(p.name)}${p===s.lead?' · 主':''}</b>
       ${canOverride?`<select class="member-perm-select" data-member-approval="${h(p.id)}" aria-label="${h(p.name)} 审批策略">
         <option value="inherit" ${curVal==='inherit'?'selected':''}>跟随统一（${h(nameOf(approvals,ap))}）</option>

@@ -21,7 +21,7 @@ export class ReviewStore {
 
   add(threadId, input = {}) {
     validId(threadId);
-    const file = String(input.file || '').trim().replace(/\\/g, '/');
+    const file = String(input.file || '').replace(/\\/g, '/');
     check(file && file.length <= 500 && !file.includes('..'), '批注文件路径无效');
     const comment = String(input.comment || '').trim();
     check(comment && comment.length <= 8000, '请输入 1 到 8000 个字符的批注内容');
@@ -38,6 +38,7 @@ export class ReviewStore {
       snippet: String(input.snippet || '').slice(0, 2400),
       comment,
       base_head: String(input.base_head || '').slice(0, 64),
+      root: String(input.root || ''),
       worktree_id: String(input.worktree_id || '').slice(0, 64),
       target_member_id: String(input.target_member_id || '').slice(0, 64),
       source_task_id: String(input.source_task_id || '').slice(0, 64),

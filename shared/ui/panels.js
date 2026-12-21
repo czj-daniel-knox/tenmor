@@ -20,11 +20,11 @@ export const groups=[
 const contextNames={goal:'核心目标',decisions:'已确认决定',contracts:'接口约定',modified_files:'关联文件',known_pitfalls:'注意事项',todos:'后续事项'};
 const annStatusLabel={open:'待发',sent:'已发',responded:'已回应',resolved:'已解决'};
 
-function taskItem(t) {
+function taskItem(t,s) {
  const running=['running','attention'].includes(t.status);
  const time=t.started_at?`<span ${running?'data-timer="'+h(t.started_at)+'"':''}>${elapsed(t.started_at,t.ended_at)}</span>`:'';
  return `<button class="task-item ${h(t.status)}" ${act('task',t.id)}>
-   <span class="task-who">${avatar(t.kind,18)}<b class="clip">${h(t.name)}</b><i></i>${time}${I('ChevronRight',13)}</span>
+   <span class="task-who">${avatar(t,18,s)}<b class="clip">${h(t.name)}</b><i></i>${time}${I('ChevronRight',13)}</span>
    <strong>${t.number?'<small class="task-number">#'+h(t.number)+'</small> ':''}${h(t.title)}${t.integratedReview||t.canMergeReview&&t.status==='queued'?' <small class="task-number">含核验</small>':''}</strong><span class="task-step">${I(t.status==='running'?'LoaderCircle':t.status==='completed'?'Check':t.status==='failed'?'TriangleAlert':t.status==='attention'?'CircleHelp':'Clock',13,t.status==='running'?'spin':'')}
    <span class="clip">${h(t.step||label(t.status))}</span><small title="最近更新">${shortTime(t.updated_at)}</small></span></button>`;
 }
@@ -61,7 +61,7 @@ export function activity(s) {
   ${groups.map(([title,states],i)=>{
     const list=tasks.filter(v=>states.includes(v.status));
     if(!list.length||(s.statusFilter!==''&&s.statusFilter!==String(i)))return '';
-    return `<div class="task-group"><h4>${title}<span>${list.length}</span></h4>${list.map(taskItem).join('')}</div>`;
+    return `<div class="task-group"><h4>${title}<span>${list.length}</span></h4>${list.map(t=>taskItem(t,s)).join('')}</div>`;
   }).join('')}
   ${s.runFilter==='all'?'':usageNote(run?.accounting,false,run?.tasks)}
   ${!tasks.length||s.statusFilter!==''&&!tasks.some(t=>groups[+s.statusFilter]?.[1].includes(t.status))?empty('ListChecks',filtered?'没有符合筛选条件的活动':'还没有活动',filtered?'换一个成员或状态试试':'发送任务后，可在这里查看进度和补充要求。'):''}
@@ -170,7 +170,7 @@ export function sideChat(s) {
      ${items.length?items.map(it=>it.role==='user'
        ? `<div class="side-msg user"><div class="side-bubble">${h(it.text)}</div></div>`
        : `<div class="side-msg bot">
-            <div class="side-msg-head">${avatar(it.member_kind||'antigravity',18)}<b>${h(it.member_name||'Agent')}</b>${it.model?`<small class="clip">${h(it.model)}</small>`:''}</div>
+            <div class="side-msg-head">${avatar(it,18,s)}<b>${h(it.member_name||'Agent')}</b>${it.model?`<small class="clip">${h(it.model)}</small>`:''}</div>
             <div class="prose side-prose">${prose(it.text)}</div>
             <div class="side-msg-actions">
               ${B('side-copy','CopyClean','复制回答',it.id,'tiny','',13)}
@@ -220,15 +220,16 @@ export function diffBlock(text,{annotations=[],file='',draft=null,head='',editab
    byLine.get(key).push(a);
  }
  const rawLines=String(text||'').split('\n');
+ if(rawLines.at(-1)==='')rawLines.pop();
  return `<div class="diff-view">${rawLines.map((line,idx)=>{
    let a='',b='',kind='',side='new',lineNum=0;
    const match=line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
    if(match){old=+match[1];next=+match[2];kind='chunk';}
-   else if(/^(?:diff --git |index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index|rename from|rename to|Binary files)/.test(line))kind='diff-meta-line';
+   else if(!old&&!next&&/^(?:diff --git |index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index|rename from|rename to|Binary files)/.test(line))kind='diff-meta-line';
    else if(line.startsWith('@@'))kind='chunk';
    else if(line.startsWith('+')) {kind='added';b=next?next++:'';side='new';lineNum=+b||0;}
    else if(line.startsWith('-')) {kind='removed';a=old?old++:'';side='old';lineNum=+a||0;}
-   else if(old&&next) {a=old++;b=next++;side='new';lineNum=+b||0;}
+   else if(line.startsWith(' ')&&old&&next) {a=old++;b=next++;side='new';lineNum=+b||0;}
    const canComment=editable&&lineNum>0&&kind!=='chunk'&&kind!=='diff-meta-line';
    const cellKey=`${side}:${lineNum}`;
    const lineAnns=canComment?(byLine.get(cellKey)||[]):[];
@@ -246,13 +247,23 @@ export function diffBlock(text,{annotations=[],file='',draft=null,head='',editab
  }).join('')}</div>`;
 }
 
+export function reviewScope(s) {
+ const worktree_id=s.activeWorktree||'';
+ return {worktree_id,root:(worktree_id||s.activeRoot===workspaceDirs(s)[0])?'':s.activeRoot||''};
+}
+export function scopeAnnotations(s) {
+ const {worktree_id,root}=reviewScope(s);
+ return (s.room?.annotations||[]).filter(a=>(a.worktree_id||'')===worktree_id&&(a.root||'')===root);
+}
+
 export function changes(s) {
  const d=s.diff;
- const anns=s.room?.annotations||[];
+ const anns=scopeAnnotations(s);
  const openAnns=anns.filter(a=>a.status==='open');
  const fileAnns=d?.selected_file?anns.filter(a=>a.file===d.selected_file):[];
  const recentEditor=s.tasks().findLast(t=>t.files?.some(f=>f.replace(/\\/g,'/').endsWith(d?.selected_file||'__none__')));
- const defaultTarget=s.reviewTarget||recentEditor?.member_id||s.thread?.lead_id||'';
+ const owner=s.room?.worktrees?.find(w=>w.id===s.activeWorktree)?.memberId;
+ const defaultTarget=[s.reviewTarget,owner,recentEditor?.member_id,s.thread?.lead_id].find(id=>s.members.some(m=>m.id===id))||'';
  const reviewBar=openAnns.length?`<div class="review-bar">
    <div class="split"><b>待发批注 · ${openAnns.length} 条</b><small>${new Set(openAnns.map(a=>a.file)).size} 个文件</small></div>
    <div class="review-bar-row">
@@ -336,7 +347,7 @@ export function inlineApprovalCard(s) {
  const key=`${s.id}|${t.id}|${q.id}`;
  return `<div class="inline-approval" data-inline-req="${h(q.id)}" data-inline-task="${h(t.id)}" data-inline-thread="${h(s.id)}">
    <div class="inline-app-head">
-     ${avatar(t.kind,20)}
+     ${avatar(t,20,s)}
      <strong class="clip">${h(t.name)} · ${h(q.title||'需要你的确认')}</strong>
      <span class="grow"></span>
      ${pendingTasks.length>1?`<div class="inline-pager">${B('inline-prev','ChevronLeft','上一条','','tiny','',13)}<small>${idx+1}/${pendingTasks.length}</small>${B('inline-next','ChevronRight','下一条','','tiny','',13)}</div>`:''}
@@ -374,7 +385,7 @@ export function floatingApprovalDock(s) {
  const simplePerm=q.type==='permission'||q.type==='dispatch'||q.type==='clarify';
  return `<div class="approval-dock" role="alertdialog" aria-label="待确认操作">
    <div class="dock-head">
-     ${avatar(p.member_kind,18)}
+     ${avatar(p,18,s)}
      <div class="grow clip"><strong>${h(p.member_name)} 请求确认</strong><small class="clip">${h(p.thread_title)}${others.length>1?` · 另有 ${others.length-1} 项`:''}</small></div>
      ${B('dock-dismiss','X','暂时收起',q.id,'tiny','',13)}
    </div>
@@ -417,7 +428,7 @@ export function detail(s,t) {
  const actual=t.actualModel?modelFull({model,effort:t.actualEffort||t.effort},conn):t.model?modelFull(t,conn)+' · 待确认':'未标注模型';
  const items=t.events.filter(e=>e.kind!=='follow');
  return `<div class="detail-wrap">
- <div class="task-person">${avatar(t.kind,28)}<div><b>${h(t.name)}</b><small>${h(actual)}</small></div></div>
+ <div class="task-person">${avatar(t,28,s)}<div><b>${h(t.name)}</b><small>${h(actual)}</small></div></div>
  <h3>${h(t.title)}</h3><div class="split status-line"><span class="status-pill ${h(t.status)}">${h(label(t.status))}</span><time ${t.started_at&&!t.ended_at?'data-timer="'+h(t.started_at)+'"':''}>${elapsed(t.started_at,t.ended_at)}</time></div>
  ${question(t.request,s)}
  ${t.usedContext?.fields?.length?`<details class="ctx-used-card" data-key="used-ctx"><summary>已引用共享状态卡 · ${t.usedContext.fields.map(k=>contextNames[k]||k).join(' / ')}</summary><div class="plain">${h(t.contextSnapshot?.text||'已注入本轮冻结快照')}</div></details>`:''}

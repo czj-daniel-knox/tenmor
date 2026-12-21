@@ -69,12 +69,21 @@ test('P2-01: 统一 Worktree 隔离层支持 Codex/Antigravity/Pi，具备 Patch
   const exported = await service.invoke('worktree.patch', { id, worktree_id: wts[0].id });
   assert.match(exported.patch, /from-worktree/);
 
+  // 同名文件的主目录批注与成员工作树批注不能混投。
+  const treeNote = await service.invoke('review.add', { id, file: 'app.txt', worktree_id: wts[0].id, comment: '核对成员工作树' });
+  const mainNote = await service.invoke('review.add', { id, file: 'app.txt', comment: '核对主目录' });
+  await assert.rejects(() => service.invoke('review.send', { id, annotation_ids: [treeNote.id] }), /批注来源/);
+  await assert.rejects(() => service.invoke('review.send', { id, worktree_id: wts[0].id, annotation_ids: [treeNote.id, mainNote.id] }), /批注来源/);
+  assert.equal((await service.invoke('review.list', { id })).filter(a => a.status === 'open').length, 2);
+  assert.equal(seenCwds.length, 1);
+
   // 脏工作树默认拒绝自动删除
   await assert.rejects(() => service.invoke('worktree.remove', { id, worktree_id: wts[0].id }), /未整合|拒绝自动清理/);
 
   const preview = await service.invoke('worktree.preview', { id, worktree_id: wts[0].id });
   assert.equal(preview.ok, true);
-  const applied = await service.invoke('worktree.apply', { id, worktree_id: wts[0].id });
+  await assert.rejects(() => service.invoke('worktree.apply', { id, worktree_id: wts[0].id }), /重新预检/);
+  const applied = await service.invoke('worktree.apply', { id, worktree_id: wts[0].id, revision: preview.revision });
   assert.equal(applied.ok, true);
   assert.match(fs.readFileSync(path.join(repo, 'app.txt'), 'utf8'), /from-worktree/);
 

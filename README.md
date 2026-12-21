@@ -16,8 +16,15 @@
 <br />
 
 <div align="center">
-  <img src="docs/screenshots/studio-home.png" alt="榫合 | Tenmor 桌面端工作台界面" width="92%" />
+  <a href="https://github.com/czj-daniel-knox/tenmor/releases/download/v3.0.1/Tenmor-v3.0.1-1080p.mp4"><img src="docs/screenshots/tenmor-demo.jpg" alt="下载 Tenmor 产品介绍视频，44 秒，1080p" width="82%" /></a>
+  <p><a href="https://github.com/czj-daniel-knox/tenmor/releases/download/v3.0.1/Tenmor-v3.0.1-1080p.mp4"><strong>▶ 44 秒了解 Tenmor</strong> · 下载 MP4（1080p，约 20 MB）</a></p>
+  <p>从交代需求到审阅变更，看看多个 Agent 如何在同一个工作台协作。视频使用实际界面和模拟任务。</p>
 </div>
+
+<details>
+  <summary>查看桌面工作台截图</summary>
+  <img src="docs/screenshots/studio-home.png" alt="榫合 | Tenmor 桌面端工作台界面" width="92%" />
+</details>
 
 ---
 

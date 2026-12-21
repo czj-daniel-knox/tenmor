@@ -17,6 +17,7 @@ export async function lab({port=0}={}) {
  {id:'codex',kind:'codex',name:'Codex',status:'ready',builtin:true,source:'App Server',defaultModel:'gpt-6.3-astra',defaultEffort:'high',
   models:models([['gpt-6.3-astra','GPT-6.3 Astra',['low','medium','high','xhigh','max']],['gpt-6.2-sol','GPT-6.2 Sol',['low','medium','high','xhigh']]])},
  {id:'pi',kind:'pi',name:'Pi',status:'ready',builtin:true,models:models([['test/pi','Model Pi',['low','high']]])},
+ {id:'deepseek-harness',kind:'acp',name:'DeepSeek Harness',status:'ready',defaultModel:'flash',models:models([['flash','DeepSeek-V4.1-Flash',[]]])},
  {id:'api-chat',kind:'api',name:'DeepSeek',status:'ready',url:'http://127.0.0.1:9/v1',defaultModel:'chat',models:models([['chat','DeepSeek Chat',[]]])}
  ]);
  const service=await listen({dataDir,port,background:false,execute:async ctx=>{

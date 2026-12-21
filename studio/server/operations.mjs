@@ -228,7 +228,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         check(worktrees,'工作树服务未启用',500);
         const wt=check(worktrees.get(b.worktree_id),'工作树不存在',404);
         check(wt.threadId===thread().thread_id,'工作树不属于此会话',403);
-        return worktrees.applyToMain(wt.id);
+        return worktrees.applyToMain(wt.id,b.revision);
       }
       case 'worktree.remove':{
         check(worktrees,'工作树服务未启用',500);
@@ -241,7 +241,9 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'review.list':return reviews?reviews.list(thread().thread_id):[];
       case 'review.add':{
         check(reviews,'审阅服务未启用',500);
-        const item=reviews.add(thread().thread_id,b);
+        if(b.worktree_id)check(worktrees?.get(b.worktree_id)?.threadId===id,'所选工作树不属于当前会话',403);
+        const root=(b.worktree_id||!b.root||sameWorkspacePath(project(),b.root))?'':project(b.root);
+        const item=reviews.add(thread().thread_id,{...b,root});
         events.publish('review',id,{annotations:reviews.list(id)});
         return item;
       }
@@ -262,12 +264,18 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         const tid=thread().thread_id;
         const all=reviews.list(tid);
         const ids=Array.isArray(b.annotation_ids)&&b.annotation_ids.length?new Set(b.annotation_ids):null;
-        const picked=all.filter(a=>(ids?ids.has(a.id):a.status==='open'));
+        const wt=b.worktree_id?worktrees?.get(b.worktree_id):null;
+        if(b.worktree_id)check(wt?.threadId===tid,'所选工作树不属于当前会话',403);
+        const root=(wt||!b.root||sameWorkspacePath(project(),b.root))?'':project(b.root);
+        const picked=all.filter(a=>a.status==='open'&&(!ids||ids.has(a.id))&&
+          (a.worktree_id||'')===(b.worktree_id||'')&&(a.root||'')===root);
+        if(ids)check(picked.length===ids.size,'批注来源或状态已变化，请刷新后确认',409);
         check(picked.length,'请先添加至少一条待处理的审阅批注');
-        const diffMeta=await getWorkspaceDiffAsync(project(),'',{unassigned:!!thread().unassigned});
+        const diffMeta=await getWorkspaceDiffAsync(wt?.worktreePath||root||project(),'',{unassigned:!wt&&!!thread().unassigned});
         const prompt=formatReviewBatchPrompt(picked,{extraNote:b.note||'',currentHead:diffMeta.head||''});
         const targetId=b.target||'';
         const targetMember=targetId?thread().participants.find(p=>p.id===targetId):null;
+        if(targetId)check(targetMember,'所选成员已离开，请重新选择返工成员',409);
         const ack=await s.send(tid,{
           text:prompt,
           target:targetId,
@@ -276,6 +284,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
           ignore_mention:true,
           origin:targetMember?.kind==='api'?'confirm':'review',
         });
+        check(ack.status!=='failed',ack.error||'投递失败，批注仍待发送',409);
         reviews.markSent(tid,picked.map(a=>a.id),{runId:ack.run_id||'',targetMemberId:targetId||thread().lead_id});
         events.publish('review',tid,{annotations:reviews.list(tid)});
         return {...ack,sent_count:picked.length};

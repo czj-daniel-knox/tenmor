@@ -1,8 +1,9 @@
 import {$,$$,B,act,h,row,shortTime,checked,label,when,avatar} from './kit.js';
-import {activity,context,changes,detail,detailBottom,filePanel,fileViewer,sideChat,sideChatBottom,panelHead,groups,contextKeys} from './panels.js';
+import {reviewScope,scopeAnnotations,activity,context,changes,detail,detailBottom,filePanel,fileViewer,sideChat,sideChatBottom,panelHead,groups,contextKeys} from './panels.js';
 export function mountPanels(s) {
  const body=$('#panel-body'),footer=$('#panel-footer'),head=$('#panel-title');
  body.addEventListener('change',e=>{
+   if(['wt-select','root-select'].includes(e.target.id)){s.annDraft=null;s.reviewTarget='';s.diff=null;}
    if(e.target.id==='wt-select'){s.activeWorktree=e.target.value||'';s.loadDiff().catch(s.fail);}
    if(e.target.id==='root-select'){s.activeRoot=e.target.value||'';s.loadDiff().catch(s.fail);}
    if(e.target.id==='rules-root-select'){s.activeRoot=e.target.value||'';s.loadRules().catch(s.fail);}
@@ -111,8 +112,10 @@ export function mountPanels(s) {
    try{
      const data=await s.api('diff',{id,relative,worktree_id:s.activeWorktree||'',root:s.activeWorktree?'':(s.activeRoot||'')});
      if(s.id!==id||seq!==diffVersion||s.panel!=='diff')return;
+     const trees=await s.api('worktree.list',{id});
+     if(s.id!==id||seq!==diffVersion||s.panel!=='diff')return;
      s.diff=data;
-     if(s.room)s.room.worktrees=await s.api('worktree.list',{id}).catch(()=>s.room.worktrees||[]);
+     s.room.worktrees=trees;
    }catch(error){
      if(s.id!==id||seq!==diffVersion||s.panel!=='diff')return;
      s.diff={error:'读取失败，请刷新重试。'};throw error;
@@ -209,17 +212,22 @@ export function mountPanels(s) {
     await s.copy(res.patch);s.notice('已复制完整 Patch');
   },
   'wt-preview':async wtId=>{
-    const prev=await s.api('worktree.preview',{id:s.id,worktree_id:wtId});
+    const id=s.id;
+    const prev=await s.api('worktree.preview',{id,worktree_id:wtId});
+    if(id!==s.id||wtId!==s.activeWorktree||s.panel!=='diff')return;
     if(prev.empty)return s.notice('该工作树暂无可应用的变更');
     const warn=prev.overlap?.length?`<div class="notice">主工作区以下文件有未提交改动，无法自动覆盖：${h(prev.overlap.join('、'))}</div>`:prev.error?`<div class="notice">${h(prev.error)}</div>`:'';
     s.dialog('wt-apply','将工作树变更应用回主工作区',
-      `${warn}<p class="hint">涉及 ${prev.files?.length||0} 个文件。应用前已通过 git apply --check 预检，绝不静默覆盖冲突。</p>
-      <pre>${h(prev.patch.slice(0,12000))}</pre>
-      <div class="buttons">${B('close-dialog','','取消','','outline','取消')}${prev.ok?B('wt-apply','Check','确认应用回主工作区',wtId,'primary','确认应用'):''}</div>`);
+      `${warn}<p class="hint">涉及 ${prev.files?.length||0} 个文件。${prev.ok?'已通过 git apply --check 预检。':'预检未通过，未修改主工作区。'}${prev.truncated?'仅显示补丁开头，请先复制完整 Patch 审阅。':''}</p>
+      <pre>${h(prev.patch)}</pre>
+      <div class="buttons">${B('close-dialog','','取消','','outline','取消')}${prev.ok?B('wt-apply','Check','确认应用回主工作区',wtId+'|'+prev.revision,'primary','确认应用'):''}</div>`);
   },
-  'wt-apply':async wtId=>{
+  'wt-apply':async value=>{
+    const [wtId,revision]=value.split('|'),id=s.id;
     s.closeDialog();
-    const res=await s.api('worktree.apply',{id:s.id,worktree_id:wtId});
+    if(wtId!==s.activeWorktree)throw Error('已切换工作树，请重新预检');
+    const res=await s.api('worktree.apply',{id,worktree_id:wtId,revision});
+    if(id!==s.id)return;
     s.notice(`已安全应用 ${res.appliedFiles} 个文件的变更到主工作区`);
     await s.loadDiff();
   },
@@ -242,16 +250,17 @@ export function mountPanels(s) {
   'open-file':relative=>s.api('file.open',{id:s.id,relative,root:s.activeRoot||''}),locate:relative=>s.api('file.open',{id:s.id,relative,reveal:true,root:s.activeRoot||''}),
   'attach-diff':async()=>{
     if(s.diffPending||!s.diff?.selected_file||!s.diff.diff)throw Error('请等待所选文件的变更加载完成');
-    let text=s.diff.diff;
-    if(s.diff.truncated) {
-      const full=await s.api('diff',{id:s.id,relative:s.diff.selected_file,full:true,root:s.activeRoot||''});
-      if(full?.diff)text=full.diff;
-    }
-    await s.addMaterial({kind:'diff',name:s.diff.selected_file+'.diff',text});
+    const id=s.id,diff=s.diff;
+    const full=diff.truncated?await s.api('diff',{id,relative:diff.selected_file,full:true,...reviewScope(s)}):diff;
+    if(id!==s.id||diff!==s.diff||s.diffPending||full?.selected_file!==diff.selected_file||full?.worktree_id!==diff.worktree_id)
+      throw Error('变更来源已切换，请重新选择');
+    if(full.truncated||!full.diff)throw Error('无法读取完整 Diff，请改用导出补丁');
+    await s.addMaterial({kind:'diff',name:diff.selected_file+'.diff',text:full.diff});
     if(s.small)s.showPanel('');
     $('#composer').focus();
   },
   'ann-open':v=>{
+    if(s.diffPending||!s.diff?.selected_file)return;
     const [idxStr,side,lineStr]=String(v||'').split(':');
     const idx=Number(idxStr),line=Number(lineStr);
     const lines=String(s.diff?.diff||'').split('\n');
@@ -265,8 +274,10 @@ export function mountPanels(s) {
     if(!s.annDraft)return;
     const comment=$('#ann-text')?.value?.trim();
     if(!comment)return s.notice('请输入批注内容');
-    await s.api('review.add',{id:s.id,file:s.annDraft.file,side:s.annDraft.side,start_line:s.annDraft.line,end_line:s.annDraft.line,
+    const id=s.id;
+    await s.api('review.add',{id,...reviewScope(s),file:s.annDraft.file,side:s.annDraft.side,start_line:s.annDraft.line,end_line:s.annDraft.line,
       snippet:s.annDraft.snippet,comment,base_head:s.diff?.head||''});
+    if(s.id!==id)return;
     s.annDraft=null;
     s.room.annotations=await s.api('review.list',{id:s.id});
     s.drawPanel(true);s.notice('已添加行级批注');
@@ -288,9 +299,17 @@ export function mountPanels(s) {
     const target=$('#review-target')?.value||'';
     const sync=!!$('#review-sync')?.checked;
     s.reviewTarget=target;
-    const res=await s.api('review.send',{id:s.id,target,sync});
-    s.room.annotations=await s.api('review.list',{id:s.id});
-    s.showPanel('activity');
+    const id=s.id;
+    const annotation_ids=scopeAnnotations(s).filter(a=>a.status==='open').map(a=>a.id);
+    if(s.diffPending||!annotation_ids.length)throw Error('请重新核对要发送的批注');
+    const scope=reviewScope(s);
+    const res=await s.api('review.send',{id,target,sync,annotation_ids,...scope});
+    if(s.id!==id)return;
+    const annotations=await s.api('review.list',{id});
+    if(s.id!==id)return;
+    s.room.annotations=annotations;
+    const current=reviewScope(s);
+    if(s.panel==='diff'&&scope.worktree_id===current.worktree_id&&scope.root===current.root)s.showPanel('activity');
     s.notice(`已打包 ${res.sent_count} 条批注发起返工`);
   },
   'reload-rules':()=>s.loadRules(),
