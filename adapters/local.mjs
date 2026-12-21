@@ -32,7 +32,7 @@ const LIVE_MAX_POOL=6;
 const LIVE_IDLE_TTL_MS=5*60*1000;
 function poolKey(ctx) {
   const c=ctx.connection||{},m=ctx.member||{};
-  return JSON.stringify([c.id||'',m.id||'',c.kind||'',path.resolve(ctx.cwd||''),ctx.permission||'',m.session_id||'',c.executable||'']);
+  return JSON.stringify([c.id||'',m.id||'',c.kind||'',path.resolve(ctx.cwd||''),ctx.permission||'',ctx.approval||'ask',m.session_id||'',c.executable||'']);
 }
 export function dropSession(id) {
   for(const [k,entry] of [...live]) {
@@ -71,7 +71,14 @@ export function commandFor({connection:c,member:m,sessionDir,permission},probe=f
     }
     return {file:process.execPath,args,env:{...process.env,PI_MANAGED_INSTALL_ROOT:managed}};
   }
-  if(c.kind==='acp' && c.executable && fs.existsSync(c.executable)) return {file:c.executable,args:c.args||[]};
+  if(c.kind==='acp' && c.executable && fs.existsSync(c.executable)) {
+    const isJs=/\.(?:m?js|cjs)$/i.test(c.executable);
+    return {
+      file:isJs?process.execPath:c.executable,
+      args:isJs?[c.executable,...(c.args||[])]:(c.args||[]),
+      ...(c.env&&Object.keys(c.env).length?{env:{...process.env,...c.env}}:{})
+    };
+  }
 }
 function open(ctx,probe=false) {
   const cmd=check(ctx.command||commandFor(ctx,probe),'未找到此 Agent 的可执行程序');

@@ -1,4 +1,4 @@
-import {act,B,h,I,$,$$,shortTime} from './kit.js';
+import {act,B,h,I,$,$$,shortTime,base} from './kit.js';
 
 function summary(m,n=116){
  return String(m?.summary||m?.title||'').slice(0,2200)
@@ -10,14 +10,18 @@ function outlineItems(s){
  for(const [i,m] of s.messages.entries()){
   if(m.sender!=='user'&&!marks.has(m.id))continue;
   let reply;
+  const files=[];
   if(m.sender==='user')for(let j=i+1;j<s.messages.length;j++){
     const a=s.messages[j];
     if(a.sender==='user')break;
     if(a.sender!=='system'&&a.kind!=='plan')reply=a;
     else if(a.kind==='plan'&&!reply)reply=a;
+    for(const f of a.files||[]) if(f&&!files.includes(f)) files.push(f);
+  } else {
+    for(const f of m.files||[]) if(f&&!files.includes(f)) files.push(f);
   }
   const title=summary(m,160)||'已附加的材料';
-  result.push({id:m.id,title,preview:summary(reply,205),marked:marks.has(m.id),when:shortTime(m.timestamp)});
+  result.push({id:m.id,title,preview:summary(reply,205),files:files.slice(0,2),marked:marks.has(m.id),when:shortTime(m.timestamp)});
  }
  return result;
 }
@@ -28,19 +32,29 @@ export function mountOutline(s){
  const card=document.createElement('div');
  card.id='outline-card';card.hidden=true;card.setAttribute('role','group');card.setAttribute('aria-label','消息预览');
  document.body.appendChild(card);
- let rows=[],nodes=[],timer,focusIndex=0,active='',selected='',last='',frame=0,rebuild=false;
+ let rows=[],nodes=[],timer,focusIndex=0,active='',selected='',last='',frame=0,rebuild=false,hoverIdx=-1;
  const rect=()=>feed.getBoundingClientRect();
- const hide=()=>{clearTimeout(timer);card.hidden=true;selected='';};
- const pending=()=>{clearTimeout(timer);timer=setTimeout(()=>{if(!card.matches(':hover')&&!nav.matches(':hover')&&!card.contains(document.activeElement))hide();},170);};
+ const setWave=(idx)=>{
+   hoverIdx=idx;
+   for(let i=0;i<nodes.length;i++){
+     const d=idx<0?99:Math.abs(i-idx);
+     if(d<=2)nodes[i].dataset.dist=String(d);
+     else delete nodes[i].dataset.dist;
+   }
+ };
+ const hide=()=>{clearTimeout(timer);card.hidden=true;selected='';setWave(-1);};
+ const pending=()=>{clearTimeout(timer);timer=setTimeout(()=>{if(!card.matches(':hover')&&!nav.matches(':hover')&&!card.contains(document.activeElement))hide();},160);};
  const reveal=(index,button)=>{
    clearTimeout(timer);
    const entry=rows[index];if(!entry)return;
    selected=entry.id;
-   card.innerHTML=`<div class="split"><button class="peek-title" ${act('jump',entry.id)}>${h(entry.title)}</button>${B('bookmark',entry.marked?'BookmarkCheck':'Bookmark',entry.marked?'取消书签':'添加书签',entry.id,entry.marked?'accent':'')}</div>${entry.preview?'<button class="peek-desc" '+act('jump',entry.id)+'>'+h(entry.preview)+'</button>':''}`;
+   setWave(index);
+   const fileLinks=entry.files?.length?`<div class="peek-files">${entry.files.map(f=>`<button type="button" class="peek-file" ${act(/\.(docx?|md|pdf|txt|xlsx|pptx)$/i.test(f)?'open-file':'diff-file',f)} title="${h(f)}">${I('FileText',13,'thin')}<span class="clip">${h(base(f))}</span></button>`).join('')}</div>`:'';
+   card.innerHTML=`<div class="split peek-head"><button class="peek-title" ${act('jump',entry.id)}>${h(entry.title)}</button>${B('bookmark',entry.marked?'BookmarkSolid':'Bookmark',entry.marked?'取消书签':'添加书签',entry.id,'peek-mark '+(entry.marked?'marked':''),'',14)}</div>${entry.preview?'<button class="peek-desc" '+act('jump',entry.id)+'>'+h(entry.preview)+'</button>':''}${fileLinks}`;
    const b=button.getBoundingClientRect(),f=rect();
-   card.hidden=false;card.style.maxWidth=Math.min(400,Math.max(180,f.width-65))+'px';
-   card.style.left=Math.min(innerWidth-card.offsetWidth-10,b.right+3)+'px';
-   card.style.top=Math.min(innerHeight-card.offsetHeight-10,Math.max(10,b.top+b.height/2-card.offsetHeight/2))+'px';
+   card.hidden=false;card.style.maxWidth=Math.min(396,Math.max(200,f.width-70))+'px';
+   card.style.left=Math.min(innerWidth-card.offsetWidth-12,b.right+8)+'px';
+   card.style.top=Math.min(innerHeight-card.offsetHeight-12,Math.max(12,b.top+b.height/2-card.offsetHeight/2))+'px';
  };
  const update=()=>{
    frame=0;
@@ -51,12 +65,12 @@ export function mountOutline(s){
    if(shortcut)shortcut.hidden=!count;
    if(rebuild){
      rebuild=false;
-     const max=Math.min(420,Math.max(80,f.height-38));
+     const max=Math.min(440,Math.max(80,f.height-48));
      nav.style.maxHeight=max+'px';
-     nav.style.top=(feed.offsetTop+Math.min(f.height*.21,Math.max(12,(f.height-Math.min(count*13,max))/2)))+'px';
-     nav.style.setProperty('--tick',Math.max(7,Math.min(14,Math.floor(max/Math.min(55,count))))+'px');
-     nav.innerHTML=rows.map((m,i)=>`<button type="button" tabindex="${i===focusIndex?0:-1}" data-n="${i}" class="rail-tick${m.marked?' marked':''}" aria-label="跳到第 ${i+1} 条 · ${h(m.title.slice(0,52))}" ${act('jump',m.id)} style="--len:${Math.min(23,8+Math.round(Math.sqrt(m.title.length)*1.7))}px"><i></i></button>`).join('');
-     nodes=Array.from(nav.children);active='';
+     nav.style.top=Math.round(feed.offsetTop+f.height/2)+'px';
+     nav.style.setProperty('--tick',Math.max(8,Math.min(13,Math.floor(max/Math.min(48,Math.max(count,1)))))+'px');
+     nav.innerHTML=rows.map((m,i)=>`<button type="button" tabindex="${i===focusIndex?0:-1}" data-n="${i}" class="rail-tick${m.marked?' marked':''}" aria-label="跳到第 ${i+1} 条 · ${h(m.title.slice(0,52))}" ${act('jump',m.id)}><i></i></button>`).join('');
+     nodes=Array.from(nav.children);active='';if(hoverIdx>=0&&hoverIdx<nodes.length)setWave(hoverIdx);
    }
    if(nav.hidden){hide();return;}
    let lo=0,hi=count;
@@ -83,7 +97,7 @@ export function mountOutline(s){
     const marked=s.thread?.bookmarks?.includes(b.dataset.v)||false;
     if(b.classList.contains('accent')!==marked){
       b.classList.toggle('accent',marked);
-      b.innerHTML=I(marked?'BookmarkCheck':'Bookmark',15);
+      b.innerHTML=I(marked?'BookmarkSolid':'Bookmark',14,'thin');
       b.title=marked?'取消书签':'添加书签';b.setAttribute('aria-label',b.title);
     }
    }

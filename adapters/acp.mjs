@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {usageOf,accumulate} from './usage.mjs';
 import {check} from '../shared/io.mjs';
 import {safeText} from './stdio.mjs';
@@ -54,8 +55,18 @@ async function setOption(w,s,key,value) {
   if(x.configOptions) s.configOptions=x.configOptions;
   check(option(s,key)?.currentValue===value,'无法确认 ACP '+name+'切换成功');
 }
+function isInsideAllowed(filePath,dirs=[]) {
+  if(!filePath||!dirs.length) return false;
+  try {
+    const abs=path.resolve(filePath).replace(/[\\/]+$/,'').toLowerCase();
+    return dirs.some(d=>{
+      const base=path.resolve(d).replace(/[\\/]+$/,'').toLowerCase();
+      return abs===base||abs.startsWith(base+path.sep);
+    });
+  } catch { return false; }
+}
 export async function runAcp(w,ctx) {
-  const {member:m,signal,event,connection}=ctx;
+  const {member:m,signal,event,connection,cwd,permission='workspace-write',approval='ask',allowedDirs=[]}=ctx;
   const s=await connect(w,ctx);
   const {sessionId}=s;
   let text='',sent=false;
@@ -76,11 +87,29 @@ export async function runAcp(w,ctx) {
   };
   w.request=async(method,p)=>{
     if(p.sessionId!==sessionId||method!=='session/request_permission') return;
-    const opt=p.options?.find(o=>o.kind==='allow_once');
+    const allowOnce=p.options?.find(o=>o.kind==='allow_once')||p.options?.find(o=>o.kind==='allow_always');
+    const rejectOnce=p.options?.find(o=>o.kind==='reject_once')||p.options?.find(o=>o.kind==='reject_always');
+    const kind=String(p.toolCall?.kind||'').toLowerCase();
+    const rawTitle=String(p.toolCall?.title||'').toLowerCase();
     const cmd=p.toolCall?.rawInput?.command||p.toolCall?.title;
-    const ok=opt && await ctx.ask({type:'permission',title:safeText(p.toolCall?.title||'允许本次操作？',500),
-      command:safeText(typeof cmd==='string'?cmd:JSON.stringify(cmd),8000),detail:safeText(p.toolCall?.locations?.map(f=>f.path).join('\n'))});
-    const chosen=ok?opt:p.options?.find(o=>o.kind==='reject_once');
+    const locs=(p.toolCall?.locations||[]).map(f=>f.path).filter(Boolean);
+    const isExec=kind==='execute'||Boolean(p.toolCall?.rawInput?.command)||/(?:shell|terminal|bash|exec|command|run)/i.test(rawTitle);
+    const isEdit=kind==='edit'||kind==='write'||kind==='delete'||/(?:write|edit|patch|create|modify|delete|remove)/i.test(rawTitle);
+    const isRead=kind==='read'||kind==='search'||kind==='fetch'||(!isExec&&!isEdit&&/(?:read|list|search|grep|find|glob|view)/i.test(rawTitle));
+    const dirs=[cwd,...allowedDirs].filter(Boolean);
+    const allLocsInside=!locs.length||locs.every(f=>isInsideAllowed(f,dirs));
+    if(permission==='read-only'&&(isExec||isEdit)) {
+      event({kind:'info',title:'只读模式已拦截：'+safeText(p.toolCall?.title||'写/执行操作',120)});
+      return {outcome:rejectOnce?{outcome:'selected',optionId:rejectOnce.optionId}:{outcome:'cancelled'}};
+    }
+    if(allowOnce&&(approval==='full-auto'||(approval==='auto-edit'&&(isRead||(isEdit&&!isExec&&allLocsInside))))) {
+      event({kind:'info',title:(approval==='full-auto'?'已按「完全自主」自动批准：':'已按「工作区自动放行」自动批准：')+safeText(p.toolCall?.title||'工具调用',120)});
+      return {outcome:{outcome:'selected',optionId:allowOnce.optionId}};
+    }
+    const scopeKey='acp:'+(kind||rawTitle.slice(0,32)||'tool')+(isExec&&typeof cmd==='string'?':'+cmd.trim().split(/\s+/)[0].slice(0,32):'');
+    const ok=allowOnce && await ctx.ask({type:'permission',title:safeText(p.toolCall?.title||'允许本次操作？',500),
+      command:safeText(typeof cmd==='string'?cmd:JSON.stringify(cmd),8000),detail:safeText(locs.join('\n')),scopeKey,canRemember:true});
+    const chosen=ok?allowOnce:rejectOnce;
     return {outcome:chosen?{outcome:'selected',optionId:chosen.optionId}:{outcome:'cancelled'}};
   };
   await setOption(w,s,'model',m.model);

@@ -6,9 +6,19 @@ import {mountPanels} from './inspect.js';
 import {mountDialogs} from './dialogs.js';
 import {mountActions} from './actions.js';
 import {mountOutline} from './outline.js';
-import {followItem} from './panels.js';
+import {mountSelection} from './selection.js';
+import {followItem,inlineApprovalCard,floatingApprovalDock} from './panels.js';
 
 const pref='collab2.';
+const stripMdPreview=t=>String(t||'')
+  .replace(/\[([^\]]+)\]\([^)]+\)/g,'$1')
+  .replace(/`([^`]+)`/g,'$1')
+  .replace(/\*\*([^*]+)\*\*/g,'$1')
+  .replace(/__([^_]+)__/g,'$1')
+  .replace(/~~([^~]+)~~/g,'$1')
+  .replace(/(^|\s)#{1,6}\s+/g,'$1')
+  .replace(/\s+/g,' ')
+  .trim();
 function saved(key,fallback) {
  try{return JSON.parse(localStorage.getItem(pref+key))??fallback;}catch{return fallback;}
 }
@@ -17,9 +27,10 @@ function save(key,value) {
 }
 export async function mount(bridge) {
  const dark=matchMedia('(prefers-color-scheme: dark)');
- const s={...bridge,saved,save,online:true,room:null,threads:[],connections:[],usage:[],pending:[],workspaces:[],watches:[],attention:new Set(),closed:new Set(),
-   navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],annDraft:null,projectRules:null,reviewTarget:'',activeWorktree:'',
-   memo:false,files:[],modal:'',menu:'',pinnedScroll:true,lastId:'',config:{},requesting:false,
+ const s={...bridge,saved,save,online:true,room:null,threads:[],connections:[],usage:[],pending:[],workspaces:[],projects:[],watches:[],attention:new Set(),closed:new Set(),
+   navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',lastPanel:'activity',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],annDraft:null,projectRules:null,reviewTarget:'',activeWorktree:'',activeRoot:'',
+   viewer:null,sideChat:null,sideAsking:false,allowedExternalFiles:new Set(),allowedExternalDirs:new Set(),inlineApprovalIdx:0,dismissedDock:new Set(),
+   memo:false,files:[],quotes:[],modal:'',menu:'',pinnedScroll:true,lastId:'',config:{},requesting:false,
    get id(){return this.room?.thread.thread_id||'';},get thread(){return this.room?.thread;},
    get small(){return this.plugin||innerWidth<820;},get members(){return this.thread?.participants||[];},
    get messages(){return this.room?.messages||[];},get runs(){return this.room?.runs||[];},
@@ -37,15 +48,15 @@ export async function mount(bridge) {
  $('#app').innerHTML=`<div id="workspace" class="${bridge.plugin?'embed':''}">
    <aside id="nav"></aside><div class="grip" data-grip="left"></div>
    <main id="center"><header id="header"></header><div id="feed" class="scroll"><div id="history"></div></div>
-   <div id="bottom"><div class="greeting">${logo(168)}${greetingLockup}</div>
-    <div id="pending"></div><div id="composer-meta"><button type="button" ${act('workspace-menu')} class="workspace-pill workspace-name"></button></div><div id="composer-wrap">
-     <div id="attachments"></div><textarea id="composer" rows="2" placeholder="描述任务，输入 @ 提及成员…" aria-label="群聊消息"></textarea>
+   <div id="bottom"><button id="to-bottom" ${act('end')} title="回到底部">${I('ArrowDown',16)}</button><div class="greeting">${logo(168)}${greetingLockup}</div>
+    <div id="inline-approval"></div><div id="pending"></div><div id="composer-meta"><button type="button" ${act('workspace-menu')} class="workspace-pill workspace-name"></button></div><div id="composer-wrap">
+     <div id="quote-chips"></div><div id="attachments"></div><textarea id="composer" rows="2" placeholder="描述任务，输入 @ 提及成员…" aria-label="群聊消息"></textarea>
      <div id="toolbar"></div>
-    </div><div id="caption"></div></div>
-   <button id="to-bottom" ${act('end')} title="回到底部">${I('ArrowDown',17)}</button></main>
+    </div><div id="caption"></div></div></main>
    <div class="grip" data-grip="right"></div>
    <aside id="inspect"><div id="panel-title"></div><div id="panel-body" class="scroll"></div><div id="panel-footer"></div></aside>
    <div class="nav-shade" ${act('nav')}></div></div>
+   <div id="approval-dock"></div>
    <div id="modal-layer"></div><div id="extra-layer"></div><div id="menu-layer"></div><div id="toast" role="status"></div>
    <input id="picker" hidden type="file" multiple>`;
  const editor=$('#composer'),feed=$('#feed'),shell=$('#workspace');
@@ -67,7 +78,7 @@ export async function mount(bridge) {
  s.draft=()=>{
   if(!s.config.save_drafts)return;
   draftVersion++;
-  save(draftKey(),{text:editor.value,files:s.files,memo:s.memo});
+  save(draftKey(),{text:editor.value,files:s.files,quotes:s.quotes,memo:s.memo});
   if(!s.plugin||!s.id)return;
   const data={id:s.id,text:editor.value,attachments:s.files.map(f=>f.id),memo:s.memo};
   clearTimeout(saves.get(s.id)?.timer);
@@ -75,7 +86,7 @@ export async function mount(bridge) {
  };
  s.restore=()=>{
   const draft=s.config.save_drafts?saved(draftKey(),{}):{};
-  s.files=draft.files||[];s.memo=!!draft.memo;editor.value=draft.text||'';
+  s.files=draft.files||[];s.quotes=Array.isArray(draft.quotes)?draft.quotes:[];s.memo=!!draft.memo;editor.value=draft.text||'';
   s.compose();
   if(s.plugin&&s.id&&s.config.save_drafts) {
     const id=s.id,version=++draftVersion;
@@ -94,14 +105,24 @@ export async function mount(bridge) {
   shell.classList.toggle('has-nav',s.navOpen);
   shell.classList.toggle('has-panel',!!s.panel);
   shell.classList.toggle('blank',!s.messages.length&&!s.runs.length);
-  shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',244)),Math.max(204,innerWidth*.28))+'px');
-  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(244,innerWidth*.22)+460:420));
-  shell.style.setProperty('--right',Math.min(Math.max(298,saved('right',360)),maxRight)+'px');
+  shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',236)),Math.max(204,innerWidth*.28))+'px');
+  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(236,innerWidth*.22)+460:420));
+  const rightW=Math.min(Math.max(310,saved('right',384)),maxRight);
+  shell.style.setProperty('--right',rightW+'px');
+  const dock=$('#approval-dock');
+  if(dock) dock.style.right=(s.panel&&!narrow?rightW+18:18)+'px';
   replace('#header',header(s));
  };
  s.drawNav=()=>{
    const top=$('.nav-list')?.scrollTop||0;
    replace('#nav',nav(s));$('.nav-list').scrollTop=top;
+ };
+ s.drawApprovals=()=>{
+   const inlineEl=$('#inline-approval');
+   if(inlineEl&&!$('#inline-answer',inlineEl)?.matches(':focus')) {
+     replace('#inline-approval',inlineApprovalCard(s));
+   }
+   replace('#approval-dock',floatingApprovalDock(s));
  };
  s.compose=()=>{
    const who=s.lead;
@@ -112,9 +133,15 @@ export async function mount(bridge) {
    btn.disabled=!editor.value.trim()||s.requesting||!!s.thread?.archived;
    editor.placeholder=s.memo?'记录备忘，仅在会话中保存…':s.busy?'补充要求，或 @ 提及成员…':
     strategy(s)==='solo'?'交给主 Agent，或 @ 指定成员…':strategy(s)==='confirm'?'描述目标，派单前先看分工…':'直接描述目标，或 @ 指定成员…';
+   replace('#quote-chips',(s.quotes||[]).map(q=>{
+     const snippet=stripMdPreview(q.excerpt||'');
+     const short=snippet.length>32?snippet.slice(0,32)+'…':snippet;
+     return `<div class="quote-chip" title="${h(snippet+(q.comment?'\n批注：'+q.comment:''))}"><button type="button" class="quote-chip-main" ${act('edit-quote',q.id)}>${I('MessageSquare',13,'thin')}<span class="clip">${h(short)}</span>${q.comment?'<small class="quote-note-dot" title="已添加批注">评</small>':''}</button>${B('del-quote','X','移除引用',q.id,'tiny','',12)}</div>`;
+   }).join(''));
    replace('#attachments',(s.memo?B('memo','StickyNote','退出备忘模式','','chip','备忘 ×'):'')+
     s.files.map(a=>`<div class="chip">${B('preview','FileText',a.name,a.id,'',a.name)}${B('detach','X','移除附件',a.id,'tiny')}</div>`).join(''));
    replace('#pending',(s.room?.followups||[]).filter(f=>!f.task_id&&['sending','failed','queued','paused'].includes(f.status)).map(followItem).join(''));
+   s.drawApprovals();
    const unassigned=isUnassigned(s,s.thread);
    const wsBtn=$('.workspace-name');
    if(wsBtn) wsBtn.title=unassigned?'无项目归属 · 默认工作区：'+(s.thread?.workspace||s.config.app_workspace||s.config.default_workspace):(s.thread?.workspace||s.config.default_workspace||'');
@@ -131,6 +158,11 @@ export async function mount(bridge) {
    if(reset){hst.replaceChildren();s.rendered=new Map();}
    if(!s.rendered)s.rendered=new Map();
    const order=[];
+   if(s.thread?.forked_from?.thread_id) {
+     const src=s.thread.forked_from;
+     const exists=s.threads.some(x=>x.thread_id===src.thread_id);
+     order.push(['fork-origin',()=>`<div class="fork-banner">${I('ForkBranch',13,'thin')}<span>已从${exists?`<button type="button" ${act('room',src.thread_id)}>「${h(src.title||'原会话')}」</button>`:`「${h(src.title||'原会话')}」`}分支</span></div>`]);
+   }
    if(list.length>=300 && !s.expanded)order.push(['more',()=>B('older','History','加载更早的消息','','compact','加载更早的消息')]);
    const seen=new Set();
    for(const [idx,m] of list.entries()) {
@@ -162,13 +194,16 @@ export async function mount(bridge) {
  s.showRoom=room=>{
    navigation++;
    s.extra=[];
+   s.clearSelectionUi?.();
    if(s.id){const a=s.readAnchor();if(a)positions.set(s.id,a);else positions.delete(s.id);}
-   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.annDraft=null;s.projectRules=null;s.activeWorktree='';
+   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.viewer=null;s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
+   if(s.panel==='viewer') s.panel=s.lastPanel||'';
    if(s.small) {s.panel='';s.navOpen=false;}
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';
    if(s.id) save('room',s.id);
    s.layout();s.drawNav();s.restore();s.drawChat({reset:true});s.drawPanel();
    if(s.id&&s.panel==='diff')s.loadDiff().catch(s.fail);
+   if(s.id&&s.panel==='side')s.loadSideChat().catch(()=>{});
  };
  s.refreshThreads=thread=>{
    const idx=s.threads.findIndex(t=>t.thread_id===thread.thread_id);
@@ -186,7 +221,13 @@ export async function mount(bridge) {
  };
  s.create=async (workspace,opts={})=>{
    const turn=++navigation;
-   const payload=opts.unassigned?{unassigned:true}:{workspace:workspace||s.config.default_workspace};
+   const payload=opts.unassigned?{unassigned:true}:{
+     workspace:workspace||opts.workspaces?.[0]||s.config.default_workspace,
+     ...(Array.isArray(opts.workspaces)&&opts.workspaces.length?{workspaces:opts.workspaces}:{}),
+     ...(opts.project_id?{project_id:opts.project_id}:{}),
+     ...(opts.project_name?{project_name:opts.project_name}:{}),
+     ...(Array.isArray(opts.project_files)&&opts.project_files.length?{project_files:opts.project_files}:{}),
+   };
    const t=await s.api('create',payload);
    s.refreshThreads(t);if(turn!==navigation)return false;
    return s.open(t.thread_id);
@@ -201,7 +242,7 @@ export async function mount(bridge) {
    const turn=navigation;
    const data=await s.api('bootstrap',{id});
    if(turn!==navigation)return data.cursor;
-   s.threads=data.threads;s.connections=data.connections;s.config=data.config;s.workspaces=data.workspaces;s.watches=data.watches;
+   s.threads=data.threads;s.connections=data.connections;s.config=data.config;s.workspaces=data.workspaces;s.projects=data.projects||[];s.watches=data.watches;
    if(Array.isArray(data.pending))s.pending=data.pending;
    if(data.usage?.length)s.usage=data.usage;
    s.applyTheme();
@@ -216,12 +257,13 @@ export async function mount(bridge) {
    if(data.session&&data.session!==s.id)await s.open(data.session).catch(s.fail);
    if(data.settings)s.prefs(data.settings);
  };
- mountPanels(s);mountDialogs(s);mountActions(s);mountOutline(s);
+ mountPanels(s);mountDialogs(s);mountActions(s);mountOutline(s);mountSelection(s);
  function update({type,id,data:d}) {
    if(type==='reset'){s.reload().catch(s.fail);return;}
    if(type==='connections') {s.connections=d.connections;s.compose();if(s.modal==='prefs'&&s.prefKey==='connections')s.prefs(s.prefKey);return;}
    if(type==='config'){s.config=d.config;s.applyTheme();s.compose();return;}
    if(type==='watches'){s.watches=d.watches;if(s.panel==='activity')s.drawPanel();return;}
+   if(type==='projects'){s.projects=d.projects||[];s.drawNav();return;}
    if(type==='thread'){s.refreshThreads(d.thread);return;}
    if(type==='external'){
      if(id!==s.id&&!s.threads.some(t=>t.thread_id===id))s.reload().catch(s.fail);
@@ -234,8 +276,8 @@ export async function mount(bridge) {
    }
    if(type==='run'){
     if(d.run.status==='attention')s.attention.add(id);else s.attention.delete(id);
-    s.api('pending.list').then(list=>{s.pending=list;s.drawNav();}).catch(()=>{});
-    if(id!==s.id){s.drawNav();return;}
+    s.api('pending.list').then(list=>{s.pending=list;s.drawNav();s.drawApprovals();}).catch(()=>{});
+    if(id!==s.id){s.drawNav();s.drawApprovals();return;}
    }
    if(id!==s.id||!s.room)return;
    if(type==='review'){

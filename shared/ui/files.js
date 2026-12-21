@@ -53,6 +53,7 @@ export function mountFiles(s) {
  };
  Object.assign(s.a,{
    'open-ref':async ref=>{
+     if(s.openFileInSidebar) return s.openFileInSidebar(ref);
      const id=s.id;
      const info=await s.api('reference',{id,ref});
      if(id!==s.id)return;

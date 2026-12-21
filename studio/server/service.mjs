@@ -36,7 +36,7 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
   const pluginToken=randomBytes(32).toString('hex');
   const mcpToken=randomBytes(32).toString('hex');
   const events=new Events();
-  const registry=custom||new Registry(store,{notify:()=>events.publish('connections','',{connections:registry.list().map(({args,executable,...c})=>c)})});
+  const registry=custom||new Registry(store,{notify:()=>events.publish('connections','',{connections:registry.list().map(({args,executable,env,...c})=>c)})});
   const materials=new Materials(dataDir),reviews=new ReviewStore(dataDir),worktrees=new WorktreeManager(dataDir),watcher=new CodexWatchManager(store,{pollIntervalMs:5000,codexHome});
   const scheduler=new Scheduler({store,registry,materials,reviews,worktrees,execute:execute||executor(store,registry),publish:events.publish});
   watcher.relay=(...args)=>scheduler.captureWatch(...args);
@@ -74,7 +74,7 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
       const client=role==='mcp'?'mcp':role==='plugin'?(headerRole==='mcp'?'mcp':'plugin'):headerRole;
       return json(res,200,await invoke(action,await body(req),client));
     } catch(e) {
-      if(!res.headersSent) json(res,e.status||400,{error:e instanceof SyntaxError?'请求格式错误':e.message?.slice(0,1200)||'服务异常'});
+      if(!res.headersSent) json(res,e.status||400,{error:e instanceof SyntaxError?'请求格式错误':e.message?.slice(0,1200)||'服务异常',...(e.code?{code:e.code}:{}),...(e.meta?{meta:e.meta}:{})});
       else res.end();
     }
   });

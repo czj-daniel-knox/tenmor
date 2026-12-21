@@ -1,7 +1,7 @@
 import {permissionMenu,strategyMenu} from './controls.js';
-import {capability} from '../policy.mjs';
+import {capability,permissionPresets,effectiveApproval} from '../policy.mjs';
 import {$,$$,act,B,I,row,h,base,avatar,modelFull,levelName,effortLabel,effectiveEffort,checked,textInput,when,label,empty} from './kit.js';
-import {preferences,settings,connForm,usage,permissions} from './settings.js';
+import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} from './settings.js';
 
  const arrow=I('ChevronRight',14);
  const backArrow=I('ChevronLeft',14);
@@ -174,10 +174,47 @@ import {preferences,settings,connForm,usage,permissions} from './settings.js';
  s.saveConfig=async patch=>{s.config=await s.api('config',patch);s.applyTheme();s.compose();if(s.modal==='prefs')s.prefs(s.prefKey);};
  s.saveConnection=async form=>{
    const {id,kind}=form.dataset;
+   const env=$('#connection-electron-node')?.checked?{ELECTRON_RUN_AS_NODE:'1'}:{};
    const connection={id:id||undefined,kind,name:$('#connection-name')?.value,url:$('#connection-url')?.value,secret:$('#connection-key')?.value,
-     executable:$('#connection-exe')?.value,args:$('#connection-args')?.value.split('\n').map(s=>s.trim()).filter(Boolean),transport:$('input[name=transport]:checked')?.value};
+     executable:$('#connection-exe')?.value,args:$('#connection-args')?.value.split('\n').map(s=>s.trim()).filter(Boolean),
+     ...(kind==='acp'?{env}:{}),transport:$('input[name=transport]:checked')?.value};
    await s.api('connection.save',{connection});s.closeDialog();await s.reload();s.prefs('connections');s.notice('连接已保存');
  };
+ let discoverSeq=0,discoverTimer=null;
+ s.runDiscover=async({query='',force=false,includeRegistry=false}={})=>{
+   const seq=++discoverSeq;
+   const listEl=$('#agent-discover-list');
+   if(listEl&&force) listEl.innerHTML=discoverResultsHtml([],true);
+   const items=await s.api('agent.discover',{query,force,include_registry:includeRegistry||!!s.discoverWithRegistry}).catch(e=>{
+     if(seq===discoverSeq&&listEl) listEl.innerHTML=`<div class="notice">${h(e.message)}</div>`;
+     return null;
+   });
+   if(!items||seq!==discoverSeq) return;
+   s.discoverItems=items;
+   const box=$('#agent-discover-list');
+   if(box) box.innerHTML=discoverResultsHtml(items,false);
+ };
+ s.bindDiscoverInput=()=>{
+   const q=$('#agent-discover-q');
+   if(!q)return;
+   q.oninput=()=>{
+     clearTimeout(discoverTimer);
+     discoverTimer=setTimeout(()=>s.runDiscover({query:q.value.trim()}).catch(s.fail),120);
+   };
+   s.runDiscover({query:''}).catch(s.fail);
+ };
+ pop.addEventListener('change',async e=>{
+   const sel=e.target.closest('select[data-member-approval]');
+   if(!sel||!s.id)return;
+   const member_id=sel.dataset.memberApproval;
+   const approval_policy=sel.value||'inherit';
+   try{
+     await s.changeMember({action:'update',member_id,approval_policy},false);
+     const menu=$('.popover.permission');
+     if(menu) menu.innerHTML=permissionMenu(s);
+     s.notice('已更新该成员权限策略');
+   }catch(err){s.fail(err);}
+ });
  for(const [key]of settings)s.a['prefs-'+key]=()=>s.prefs(key);
  for(const theme of ['light','dark','system'])s.a['theme-'+theme]=()=>s.saveConfig({theme});
  Object.assign(s.a,{
@@ -228,8 +265,45 @@ import {preferences,settings,connForm,usage,permissions} from './settings.js';
   'save-lead':id=>s.saveConfig({lead_provider:id}),
   'default-dir':async()=>{const picked=await s.api('pick');if(picked.path)await s.saveConfig({default_workspace:picked.path});},
   'default-permission':v=>s.saveConfig({permission_mode:v}),
+  'default-approval':v=>s.saveConfig({approval_policy:v}),
   'default-model-open':()=>s.prefs('connections'),
-  'add-conn':kind=>s.dialog('conn','添加连接',connForm(null,kind),{extra:true}),
+  'add-conn':kind=>{
+    s.discoverWithRegistry=false;
+    s.dialog('conn',kind==='acp'?'搜索并添加本地 Agent':'添加连接',connForm(null,kind),{extra:true,focus:kind==='acp'?'#agent-discover-q':'#connection-name'});
+    if(kind==='acp') s.bindDiscoverInput();
+  },
+  'discover-rescan':()=>s.runDiscover({query:$('#agent-discover-q')?.value?.trim()||'',force:true}),
+  'discover-registry':()=>{
+    s.discoverWithRegistry=true;
+    s.notice('正在加载官方 ACP 目录…');
+    return s.runDiscover({query:$('#agent-discover-q')?.value?.trim()||'',includeRegistry:true});
+  },
+  'discover-connect':async id=>{
+    const item=(s.discoverItems||[]).find(x=>x.id===id);
+    if(!item||!item.executable)return s.notice('未找到该 Agent 的可执行程序');
+    const saved=await s.api('connection.save',{connection:{kind:'acp',name:item.name,executable:item.executable,args:item.args||[],env:item.env||{}}});
+    s.closeDialog();
+    await s.reload();
+    s.prefs('connections');
+    s.notice(`已添加 ${item.name}，正在检测连接与模型…`);
+    await s.a['refresh-model'](saved.id);
+  },
+  'discover-fill':id=>{
+    const item=(s.discoverItems||[]).find(x=>x.id===id);
+    if(!item)return;
+    const det=$('#manual-acp-box');
+    if(det) det.open=true;
+    if($('#connection-name')) $('#connection-name').value=item.name||'';
+    if($('#connection-exe')) $('#connection-exe').value=item.executable||'';
+    if($('#connection-args')) $('#connection-args').value=(item.args||[]).join('\n');
+    if($('#connection-electron-node')) $('#connection-electron-node').checked=item.env?.ELECTRON_RUN_AS_NODE==='1';
+    $('#connection-exe')?.focus();
+    s.notice(`已填入 ${item.name} 模板，请选择或粘贴本机 .exe 路径`);
+  },
+  'pick-conn-exe':async()=>{
+    const files=await s.pickLocalFiles({multi:false,title:'选择本地 Agent 可执行程序 (.exe)'});
+    if(files?.[0]&&$('#connection-exe')) $('#connection-exe').value=files[0];
+  },
   'manage-conn':id=>{const c=s.connections.find(c=>c.id===id);s.dialog('conn','管理 '+c.name,connForm(c,c.kind),{extra:true});},
   'remove-conn':id=>s.confirm('移除连接','API 密钥将从系统凭据中删除。历史会话仍可查看。','确认移除',async()=>{
     await s.api('connection.remove',{connection_id:id});await s.reload();s.prefs('connections');
@@ -237,7 +311,7 @@ import {preferences,settings,connForm,usage,permissions} from './settings.js';
   'restore-conn':async id=>{await s.api('connection.save',{connection:{id,disabled:false}});await s.reload();s.prefs('connections');},
   login:()=>s.api('login'),
   switch:v=>s.saveConfig({[v]:!s.config[v]}),
-  'restore-width':()=>{s.save('left',232);s.save('right',360);s.layout();},
+  'restore-width':()=>{s.save('left',236);s.save('right',384);s.layout();},
   'open-storage':folder=>s.api('system.open',{folder}),
   usage:()=>{s.dialog('usage','用量与额度',usage(s));if(!s.usageRequested)s.refreshUsage().catch(s.fail);},
   'reload-usage':()=>s.refreshUsage(true),
@@ -245,6 +319,15 @@ import {preferences,settings,connForm,usage,permissions} from './settings.js';
   strategy:(_,el)=>s.pop(el,strategyMenu(s),'strategy-menu'),
   'set-strategy':async strategy=>{await s.ensure();await s.patch(s.id,{strategy});if(s.busy)s.notice('协作方式从下一轮生效');},
   'default-strategy':strategy=>s.saveConfig({strategy}),
-  'set-permission':async v=>{await s.ensure();s.refreshThreads(await s.api('patch',{id:s.id,permission_mode:v}));if(s.busy)s.notice('执行权限从下一轮生效');else if(!capability(s.lead,v,s.conn(s.lead)).allowed)s.notice('当前主 Agent 不适用。请切换主 Agent 或在开头 @ 可用成员。');else $('#toast').classList.remove('show');}
+  'set-permission':async v=>{await s.ensure();s.refreshThreads(await s.api('patch',{id:s.id,permission_mode:v}));if(s.busy)s.notice('执行权限从下一轮生效');else if(!capability(s.lead,v,s.conn(s.lead),effectiveApproval(s.lead,s.thread,s.config)).allowed)s.notice('当前主 Agent 不适用。请切换主 Agent 或在开头 @ 可用成员。');else $('#toast').classList.remove('show');},
+  'set-permission-preset':async presetId=>{
+    const pr=permissionPresets.find(x=>x.id===presetId);
+    if(!pr)return;
+    await s.ensure();
+    s.refreshThreads(await s.api('patch',{id:s.id,permission_mode:pr.mode,approval_policy:pr.approval}));
+    if(s.busy)s.notice(`已设为「${pr.label}」，从下一轮或下次审批生效`);
+    else if(!capability(s.lead,pr.mode,s.conn(s.lead),effectiveApproval(s.lead,s.thread,s.config)).allowed)s.notice('当前主 Agent 不适用该模式，请切换主 Agent 或在开头 @ 可用成员。');
+    else s.notice(`已统一应用「${pr.label}」权限策略`);
+  }
  });
 }

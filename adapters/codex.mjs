@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {codexTurn} from './usage.mjs';
 import {codexMcpDisableConfig} from './mcp-guard.mjs';
 import {check} from '../shared/io.mjs';
@@ -46,10 +47,19 @@ function progress(item,done) {
   if(type==='agentMessage' && item.phase==='commentary') return {...meta,title:safeText(item.text,600)};
 }
 const input=text=>[{type:'text',text,text_elements:[]}];
+function isInsideDirs(targetPath,dirs=[]) {
+  if(!targetPath||!dirs.length) return false;
+  const resolved=path.resolve(targetPath).replace(/[\\/]+$/,'').toLowerCase();
+  return dirs.some(d=>{
+    const base=path.resolve(d).replace(/[\\/]+$/,'').toLowerCase();
+    return resolved===base||resolved.startsWith(base+path.sep);
+  });
+}
 export async function runCodex(w,ctx) {
-  const {member:m,cwd,signal,event,permission}=ctx;
+  const {member:m,cwd,signal,event,permission,approval='ask',allowedDirs=[]}=ctx;
   await init(w);
-  const policy={approvalPolicy:'on-request',approvalsReviewer:'user'};
+  const effectivePolicy=approval==='full-auto'?'never':'on-request';
+  const policy={approvalPolicy:effectivePolicy,approvalsReviewer:'user'};
   const mcpDisable=codexMcpDisableConfig();
   const setup={cwd,...policy,sandbox:permission==='read-only'?'read-only':'workspace-write',
     ...(m.model?{model:m.model}:{}),...(Object.keys(mcpDisable).length?{config:mcpDisable}:{})};
@@ -75,8 +85,17 @@ export async function runCodex(w,ctx) {
   w.request=async (method,p)=>{
     if(p.threadId!==threadId || (turnId && p.turnId && p.turnId!==turnId)) return;
     if(['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(method)) {
+      const isFileChange=method.includes('fileChange');
       const command=safeText(p.command||p.grantRoot||'允许文件更改',5000);
-      const ok=await ctx.ask({type:'permission',command,title:method.includes('fileChange')?'允许文件更改？':'允许执行命令？',detail:safeText(p.reason||p.cwd)});
+      if(isFileChange&&approval==='auto-edit') {
+        const grantRoot=p.grantRoot||p.cwd||cwd;
+        if(!p.grantRoot||isInsideDirs(grantRoot,[cwd,...allowedDirs])) {
+          event({kind:'info',title:'已按「工作区自动放行」批准文件更改'});
+          return {decision:'accept'};
+        }
+      }
+      const scopeKey=isFileChange?'codex:fileChange':'codex:cmd:'+String(p.command||'').trim().split(/\s+/)[0].slice(0,48);
+      const ok=await ctx.ask({type:'permission',command,title:isFileChange?'允许文件更改？':'允许执行命令？',detail:safeText(p.reason||p.cwd),scopeKey,canRemember:true});
       return {decision:ok?'accept':'decline'};
     }
     if(method==='item/permissions/requestApproval') return {permissions:{},scope:'turn'};

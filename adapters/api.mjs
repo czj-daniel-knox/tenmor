@@ -52,6 +52,20 @@ export class Materials {
     check(all.reduce((n,m)=>n+m.bytes,0)<=16*1024*1024,'本次材料总大小不能超过 16 MB');
     return all;
   }
+  cloneFor(srcThread,dstThread,ids=[]) {
+    const copied=[];
+    for(const id of [...new Set(ids||[])]) {
+      try {
+        const srcFile=this.file(srcThread,id);
+        if(!fs.existsSync(srcFile)) continue;
+        const obj=read(srcFile,null);
+        if(!obj) continue;
+        write(this.file(dstThread,id),obj);
+        copied.push(id);
+      } catch {}
+    }
+    return copied;
+  }
 }
 // Only the native helper can read an API key. Keys never appear in arguments or persisted application JSON.
 export class Vault {

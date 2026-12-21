@@ -35,12 +35,43 @@ function prefer(c,model,effort) {
     c.defaultEffort=found.levels?.includes(effort)?effort:defaultLevel(found);
   }
 }
+const ALLOWED_ACP_ENV_KEYS=new Set(['ELECTRON_RUN_AS_NODE','DSH_HOME','NO_COLOR','FORCE_COLOR']);
+function validateAcpEnv(env) {
+  if(!env) return undefined;
+  check(typeof env==='object'&&!Array.isArray(env),'环境变量格式不正确');
+  const clean={};
+  for(const [k,v] of Object.entries(env)) {
+    const key=String(k||'').trim();
+    if(!key) continue;
+    check(ALLOWED_ACP_ENV_KEYS.has(key),'不允许配置高风险环境变量：'+key);
+    const val=String(v??'');
+    check(val.length<500&&!/[\r\n\0]/.test(val),'环境变量值格式不正确');
+    clean[key]=val;
+  }
+  return Object.keys(clean).length?clean:undefined;
+}
+function resolveNpmCmdShim(cmdFile) {
+  try {
+    const raw=fs.readFileSync(cmdFile,'utf8');
+    const m=raw.match(/%dp0%\\([^"'\r\n]+\.(?:m?js|cjs))/i);
+    if(m) {
+      const target=path.resolve(path.dirname(cmdFile),m[1]);
+      if(fs.statSync(target,{throwIfNoEntry:false})?.isFile()) return fs.realpathSync(target);
+    }
+  } catch {}
+  return '';
+}
 function validateAcp(file,args) {
   const isWin=process.platform==='win32';
-  const validPath=typeof file==='string' && (isWin?/^[a-z]:[\\/].+\.exe$/i.test(file):path.isAbsolute(file)) && fs.statSync(file,{throwIfNoEntry:false})?.isFile();
-  check(validPath,isWin?'请选择本机 ACP 可执行程序 (.exe)':'请选择本机存在的 ACP 可执行程序绝对路径');
-  const real=fs.realpathSync(file);
-  if(!isWin) {
+  const validPath=typeof file==='string' && (isWin?/^[a-z]:[\\/].+\.(?:exe|m?js|cjs|cmd)$/i.test(file):path.isAbsolute(file)) && fs.statSync(file,{throwIfNoEntry:false})?.isFile();
+  check(validPath,isWin?'请选择本机 ACP 可执行程序 (.exe / npm CLI 脚本)':'请选择本机存在的 ACP 可执行程序绝对路径');
+  let real=fs.realpathSync(file);
+  if(isWin&&/\.cmd$/i.test(real)) {
+    const jsEntry=resolveNpmCmdShim(real);
+    check(jsEntry,'不支持通用 .cmd 批处理脚本，请选择独立 .exe 或 npm 安装的 CLI 入口');
+    real=jsEntry;
+  }
+  if(!isWin&&!/\.(?:m?js|cjs)$/i.test(real)) {
     try { fs.accessSync(real,fs.constants.X_OK); } catch { check(false,'所选程序缺少可执行权限'); }
   }
   const baseName=path.basename(real);
@@ -89,6 +120,8 @@ export class Registry {
       const args=input.args??c.args??[];
       c.executable=validateAcp(input.executable??c.executable,args);
       c.args=args;
+      const env=input.env!==undefined?validateAcpEnv(input.env):c.env;
+      if(env) c.env=env; else delete c.env;
     }
     if(c.id==='antigravity'&&['auto','desktop','acp'].includes(input.transport)) c.transport=input.transport;
     if(c.id==='codex'&&['auto','cli','codex'].includes(input.transport)) c.transport=input.transport;

@@ -1,6 +1,6 @@
-import {modes,strategies} from '../policy.mjs';
+import {modes,approvals,strategies} from '../policy.mjs';
 import {usageNote} from './controls.js';
-import {act,h,avatar,checked,I,B,row,modelFull,levelName,bytes,ring,textInput,logo,brandName,empty} from './kit.js';
+import {act,h,avatar,checked,I,B,row,modelFull,bytes,ring,textInput,logo,brandName} from './kit.js';
 export const settings=[['general','SlidersHorizontal','通用'],['appearance','Paintbrush','外观'],['connections','Plug','Agent 与模型'],['permissions','Shield','工作区与权限'],['usage','Activity','用量与额度'],['storage','HardDrive','存储与缓存'],['keys','Keyboard','快捷键'],['about','Info','关于']];
 export const permissions=modes;
 const setting=(title,hint,control)=>`<div class="setting"><div class="grow"><b>${h(title)}</b><small>${h(hint)}</small></div>${control}</div>`;
@@ -58,22 +58,23 @@ function content(s,k) {
   setting('已归档会话','可恢复以前归档的协作记录',B('search','Archive','已归档会话','archive','outline','查看'));
  case 'appearance':return `<h4>主题</h4><div class="themes">${[['light','Sun','浅色'],['dark','Moon','深色'],['system','Monitor','跟随系统']].map(([id,icon,label])=>
    `<button class="theme-swatch ${id} ${cfg.theme===id?'on':''}" ${act('theme-'+id)}><div class="sample"><div></div><span></span><b></b></div><span>${I(icon)} ${label} ${checked(cfg.theme===id)}</span></button>`).join('')}</div>`+
-   setting('减少动态效果','关闭浮层和侧栏的过渡动画',key(s,'reduce_motion'))+setting('侧栏宽度','导航栏 232 px，活动栏 360 px',B('restore-width','RotateCcw','恢复宽度','','outline','恢复默认'));
- case 'connections':return `<div class="split"><h4>本机 Agent</h4>${B('add-conn','Plus','添加 ACP 连接','acp','compact','添加 ACP')}</div>
+   setting('减少动态效果','关闭浮层和侧栏的过渡动画',key(s,'reduce_motion'))+setting('侧栏宽度','导航栏 236 px，活动栏 380 px',B('restore-width','RotateCcw','恢复宽度','','outline','恢复默认'));
+ case 'connections':return `<div class="split"><h4>本机 Agent</h4>${B('add-conn','Search','搜索并添加本地 Agent','acp','compact','搜索 / 添加本地 Agent')}</div>
   ${s.connections.filter(c=>c.kind!=='api').map(c=>connectionItem(c,s)).join('')}
   <div class="split"><h4>模型服务</h4>${B('add-conn','Plus','添加模型服务','api','compact','添加服务')}</div>
   ${s.connections.filter(c=>c.kind==='api').map(c=>connectionItem(c,s)).join('')||'<p class="hint">支持兼容 OpenAI 的远程或本地模型服务。模型只能读取你选择的材料，提供分析和审阅建议。</p>'}
   ${B('add-conn','Laptop','本地模型服务','local','subtle','添加本地模型服务')}`;
  case 'permissions':return setting('默认工作区',cfg.default_workspace,B('default-dir','FolderOpen','更改默认目录','','outline','更改'))+
-  '<h4>新会话执行权限</h4>'+permissions.map(([v,n,d])=>setting(n,d,B('default-permission',cfg.permission_mode===v?'CircleCheck':'Shield',n,v,cfg.permission_mode===v?'accent':''))).join('')+
-  '<p class="hint">在输入框的权限菜单查看本次每位成员的实际限制。API 模型只接收你明确选中的材料。</p>';
+  '<h4>新会话默认工作区模式</h4>'+permissions.map(([v,n,d])=>setting(n,d,B('default-permission',cfg.permission_mode===v?'CircleCheck':'Shield',n,v,cfg.permission_mode===v?'accent':''))).join('')+
+  '<h4>新会话默认统一审批策略</h4>'+approvals.map(([v,n,d])=>setting(n,d,B('default-approval',(cfg.approval_policy||'ask')===v?'CircleCheck':'ShieldCheck',n,v,(cfg.approval_policy||'ask')===v?'accent':''))).join('')+
+  '<p class="hint">可在主聊天输入框的权限菜单一键切换全部 Agent 的权限档位，也可针对单个成员单独覆写；触发审批时会直接在主页面与右下角弹出确认卡片。</p>';
  case 'usage':return usage(s)+usageNote(s.runs[0]?.accounting,true,s.runs[0]?.tasks)+'<h4>当前会话公开用量</h4>'+s.members.map(m=>{
    const totals=s.tasks().filter(t=>t.member_id===m.id&&t.usage?.totalTokens).map(t=>t.usage.totalTokens);
    return setting(m.name,'',totals.length?totals.reduce((a,b)=>a+b,0).toLocaleString()+' tokens':'<span class="hint">暂无数据</span>');
  }).join('')+'<p class="hint">仅统计引擎返回的用量。上下文占用、缓存折扣与计费口径可能不同。仅当同一项目、请求、附件、主模型及权限有历史直连记录，且双方数据完整时显示对比。上下文仍可能不同。</p>';
  case 'storage':return (s.storage||[]).map(x=>setting(({data:'设置、会话与活动',cache:'浏览器与构建缓存',logs:'运行日志',backups:'迁移备份'})[x.key],x.folder,B('open-storage','FolderOpen','打开目录',x.key,'compact',bytes(x.bytes)))).join('')||'<p>统计中…</p>';
  case 'keys':return [['新建会话','Ctrl + N'],['搜索会话','Ctrl + K'],['设置','Ctrl + ,'],['切换导航栏','Ctrl + B'],['切换活动栏','Ctrl + Shift + A'],['发送',cfg.enter_send?'Enter':'Ctrl + Enter'],['换行','Shift + Enter'],['选择成员','@'],['关闭浮层','Esc']].map(([n,k])=>setting(n,'','<kbd>'+h(k)+'</kbd>')).join('');
- case 'about':return `<div class="about">${logo(84)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>3.0.0 · Windows x64</p><p>连接本地 Agent，分派任务，查看进度与成果。</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
+ case 'about':return `<div class="about">${logo(84)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>3.0.1 · Windows x64</p><p>连接本地 Agent，分派任务，查看进度与成果。</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
  }
 }
 export function preferences(s,key) {
@@ -81,17 +82,64 @@ export function preferences(s,key) {
  return `<div class="prefs"><div class="settings-nav"><h3>设置</h3>${settings.map(([id,icon,n])=>row('prefs-'+id,icon,n,'','',id===k[0]?'chosen':'')).join('')}</div><main>
   <header><h3>${k[2]}</h3>${B('close-dialog','X','关闭设置')}</header><section class="scroll">${content(s,k[0])}</section></main></div>`;
 }
+export function discoverResultsHtml(items=[],loading=false) {
+ if(loading) return '<p class="hint" style="padding:16px 4px">正在扫描本机已安装的 Agent 与 Harness…</p>';
+ if(!items.length) return '<p class="hint" style="padding:14px 4px">未匹配到已知 Agent，可展开下方「手动配置」直接选择本机可执行程序。</p>';
+ const detected=items.filter(x=>x.detected);
+ const catalog=items.filter(x=>!x.detected);
+ const renderCard=item=>{
+   const tag=item.detected
+     ? (item.supported?'<span class="disc-tag ok">本机已发现</span>':'<span class="disc-tag warn">无 ACP 入口</span>')
+     : '<span class="disc-tag">未安装</span>';
+   const actionBtn=item.alreadyAdded
+     ? `<button type="button" class="outline compact" ${act('manage-conn',item.connectionId)}>管理连接</button>`
+     : item.connectionDisabled&&item.builtinId
+       ? `<button type="button" class="primary compact" ${act('restore-conn',item.builtinId)}>恢复内置</button>`
+       : item.detected&&item.supported&&item.kind==='acp'
+         ? `<button type="button" class="primary compact" ${act('discover-connect',item.id)}>一键连接</button>`
+         : item.kind==='unsupported'
+           ? `<button type="button" class="outline compact" ${act('add-conn','api')}>改用 API</button>`
+           : item.kind==='acp'
+             ? `<button type="button" class="outline compact" ${act('discover-fill',item.id)}>填入模板</button>`
+             : '';
+   return `<div class="disc-card ${item.detected&&item.supported?'hit':''}">
+     <div class="disc-head">
+       <strong>${h(item.name)}</strong>
+       <span class="disc-proto">${h(item.protocol||'ACP')}</span>
+       ${tag}
+       <span class="grow"></span>
+       ${actionBtn}
+     </div>
+     <p class="disc-desc">${h(item.summary||'')}</p>
+     ${item.location?`<small class="disc-loc clip" title="${h(item.location)}">${I('Folder',12)} ${h(item.location)}</small>`:item.installHint?`<small class="disc-loc">${h(item.installHint)}</small>`:''}
+   </div>`;
+ };
+ return `${detected.length?'<div class="disc-group">本机已发现</div>'+detected.map(renderCard).join(''):''}
+   ${catalog.length?'<div class="disc-group">更多兼容 Agent / Harness</div>'+catalog.map(renderCard).join(''):''}`;
+}
 export function connForm(c,kind) {
  const api=kind==='api'||kind==='local',editing=!!c?.id;
  const choices=c?.kind==='codex'?[['auto','自动'],['codex','App Server'],['cli','CLI']]:c?.kind==='antigravity'?[['auto','优先使用 ACP'],['acp','仅使用 ACP'],['desktop','旧版桌面接口']]:[];
+ const discoverSection=!api&&!editing&&kind==='acp'?`
+  <div class="discover-box">
+   <div class="search-box">${I('Search',16)}<input id="agent-discover-q" autocomplete="off" placeholder="输入名字自动匹配本机 Agent / Harness（如 DeepSeek、Claude、Gemini…）" aria-label="搜索本地 Agent">${B('discover-rescan','RefreshCw','重新扫描本机','','tiny','',14)}</div>
+   <div class="disc-bar"><small class="muted">自动检索本机安装与常见目录，无需手填路径与启动参数</small>${B('discover-registry','Globe','包含官方 ACP 目录','','compact','加载官方目录',13)}</div>
+   <div id="agent-discover-list" class="disc-list scroll">${discoverResultsHtml([],true)}</div>
+  </div>`:'';
+ const manualFields=!api&&!c?.builtin?`
+  <label>连接名称${textInput('connection-name','本地 Agent 名称',c?.name)}</label>
+  <label>ACP 程序<div class="exe-pick-row">${textInput('connection-exe','本机可执行程序的完整路径 (.exe)',c?.executable)}${B('pick-conn-exe','FolderOpen','浏览选择可执行程序','','outline compact','浏览…')}</div></label>
+  <label>启动参数<textarea id="connection-args" placeholder="每行一个参数">${h(c?.args?.join('\n'))}</textarea></label>
+  <label class="radio"><input type="checkbox" id="connection-electron-node" ${c?.env?.ELECTRON_RUN_AS_NODE==='1'?'checked':''}> 以 Node 模式启动 Electron 应用（<code>ELECTRON_RUN_AS_NODE=1</code>）</label>
+  <p class="hint">只连接你信任的本机程序，它会以当前 Windows 用户身份运行。</p>`:'';
  return `<form id="connection-form" data-kind="${api?'api':h(kind)}" data-id="${h(c?.id)}">
- ${!c?.builtin?`<label>连接名称${textInput('connection-name',api?'服务名称':'本地 Agent 名称',c?.name)}</label>`:''}
- ${api?`<label>服务地址<input id="connection-url" type="url" placeholder="https://example.com/v1" value="${h(c?.url||(kind==='local'?'http://127.0.0.1:11434/v1':''))}" ${editing?'readonly':''}></label>
+ ${discoverSection}
+ ${api?`<label>连接名称${textInput('connection-name','服务名称',c?.name)}</label>
+ <label>服务地址<input id="connection-url" type="url" placeholder="https://example.com/v1" value="${h(c?.url||(kind==='local'?'http://127.0.0.1:11434/v1':''))}" ${editing?'readonly':''}></label>
  <label>API 密钥<input id="connection-key" type="password" autocomplete="new-password" placeholder="${c?.hasKey?'••••••••  留空保留原密钥':'本地服务可留空'}"></label><p class="hint">密钥保存在 Windows 凭据管理器。保存后点击检测按钮，获取模型列表。</p>`:
- !c?.builtin?`<label>ACP 程序${textInput('connection-exe','本机可执行程序的完整路径',c?.executable)}</label>
- <label>启动参数<textarea id="connection-args" placeholder="每行一个参数">${h(c?.args?.join('\n'))}</textarea></label><p class="hint">只连接你信任的本机程序，它会以当前 Windows 用户身份运行。</p>`:''}
+ !c?.builtin?(editing?manualFields:`<details id="manual-acp-box" class="manual-acp"><summary>高级：手动填写程序路径与参数</summary><div class="manual-acp-body">${manualFields}<div class="buttons"><button class="primary" type="submit">保存连接</button></div></div></details>`):''}
  ${choices.length?'<h4>新建底层会话时使用</h4>'+choices.map(([v,n])=>`<label class="radio"><input type="radio" name="transport" value="${v}" ${(c.transport||'auto')===v?'checked':''}> ${n}</label>`).join(''):''}
  ${c?.id==='antigravity'?B('login','ExternalLink','启动登录','','compact','登录官方 CLI'):''}
  ${c?.id==='pi'?'<p>使用本机安装的 Pi RPC。模型及登录状态由 Pi 管理。</p>':''}
- <div class="buttons">${editing?B('remove-conn','Trash2','移除连接',c.id,'danger compact',c.builtin?'停用':'移除'):''}<button class="primary" type="submit">保存连接</button></div></form>`;
+ ${(api||editing||c?.builtin)?`<div class="buttons">${editing?B('remove-conn','Trash2','移除连接',c.id,'danger compact',c.builtin?'停用':'移除'):''}<button class="primary" type="submit">保存连接</button></div>`:''}</form>`;
 }

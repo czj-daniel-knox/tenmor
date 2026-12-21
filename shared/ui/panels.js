@@ -1,12 +1,17 @@
 import {usageNote} from './controls.js';
-import {act,B,I,row,h,base,when,shortTime,avatar,prose,label,modelFull,elapsed,empty,checked,bytes,textInput} from './kit.js';
+import {act,B,I,row,h,base,when,shortTime,avatar,prose,highlightCode,label,modelFull,elapsed,empty,bytes,workspaceDirs} from './kit.js';
 import {fileLine} from './chat.js';
 
-export const tabs=[['activity','活动'],['diff','变更'],['files','产物'],['context','上下文']];
+export const tabs=[['activity','活动'],['diff','变更'],['files','产物'],['context','上下文'],['side','追问']];
 export function panelHead(s) {
  if(s.taskId) return `<header class="panel-head">${B('back','ArrowLeft','全部活动','','back','全部活动')}<span class="grow"></span>${B('refresh-detail','RefreshCw','刷新任务')}${B('close-panel','X','关闭')}</header>`;
+ if(s.panel==='viewer') {
+   const title=s.viewer?.info?.name||s.viewer?.external?.name||'文件预览';
+   return `<header class="panel-head">${B('viewer-back','ArrowLeft','返回','','back','返回')}<span class="viewer-head-title clip" title="${h(s.viewer?.info?.path||s.viewer?.external?.path||title)}">${h(title)}</span><span class="grow"></span>${B('close-panel','X','关闭')}</header>`;
+ }
  const openAnn=(s.room?.annotations||[]).filter(a=>a.status==='open').length;
- return `<header class="panel-head">${tabs.map(([v,n])=>B('tab','',n,v,s.panel===v?'active':'',v==='diff'&&openAnn?`${n} ${openAnn}`:n)).join('')}<span class="grow"></span>${B('close-panel','X','关闭')}</header>`;
+ const sideCount=(s.sideChat?.items||[]).filter(i=>i.role==='assistant').length;
+ return `<header class="panel-head">${tabs.map(([v,n])=>B('tab','',n,v,s.panel===v?'active':'',v==='diff'&&openAnn?`${n} ${openAnn}`:v==='side'&&sideCount?`${n} ${sideCount}`:n)).join('')}<span class="grow"></span>${B('close-panel','X','关闭')}</header>`;
 }
 export const groups=[
  ['待我处理',['attention','failed','blocked']],['正在进行',['running']],['等待执行',['queued']],['等待额度或已暂停',['quota','paused']],['已完成',['completed']],['已停止或未授权',['cancelled','declined']]
@@ -67,9 +72,125 @@ export function activity(s) {
 
 export function filePanel(s) {
  const files=[...new Set([...s.tasks().flatMap(t=>t.files||[]),...(s.room?.context?.modified_files||[]),...s.messages.flatMap(m=>m.files||[])])];
+ const focusFiles=s.thread?.project_files||[];
  const attached=[...new Map(s.messages.flatMap(m=>m.attachments||[]).filter(v=>v?.id).map(v=>[v.id,v])).values()];
- return `<div class="panel-pad"><h4>关联文件 · ${files.length}</h4>${files.length?files.map(f=>fileLine(f)).join(''):empty('FileText','还没有关联文件','成员公开报告的文件会显示在此处。')}
+ return `<div class="panel-pad">${focusFiles.length?'<h4>项目焦点文件 · '+focusFiles.length+'</h4>'+focusFiles.map(f=>fileLine(f)).join(''):''}
+  <h4>关联文件 · ${files.length}</h4>${files.length?files.map(f=>fileLine(f)).join(''):empty('FileText','还没有关联文件','成员公开报告的文件会显示在此处。')}
   ${attached.length?'<h4>会话附件</h4>'+attached.map(a=>row('preview','Paperclip',a.name,a.id,'<small>'+bytes(a.bytes)+'</small>')).join(''):''}</div>`;
+}
+
+/**
+ * 右侧边栏文件预览器：支持项目内文件、会话附件以及经用户显式授权的本机项目外文件。
+ */
+export function fileViewer(s) {
+ const v=s.viewer;
+ if(!v) return empty('FileText','未选择文件','点击消息中的文件链接或附件即可在此查看。');
+ if(v.loading) return `<div class="panel-pad"><p class="hint">正在读取 ${h(v.ref||'文件')}…</p></div>`;
+ if(v.external) {
+   const ext=v.external;
+   return `<div class="panel-pad"><div class="ext-guard">
+     <div class="ext-guard-head">${I('Shield',18,'warn')}<strong>项目外本机文件</strong></div>
+     <p class="ext-guard-path">${h(ext.path||v.ref)}</p>
+     <p class="hint">${ext.blocked?'该文件属于可执行或受限归档类型，禁止内嵌预览；可在资源管理器中定位查看。':'该文件位于当前项目目录之外，默认不会自动读取。授权后仅在你的电脑本地只读展示，绝不会自动发送给 API 模型。'}</p>
+     <div class="buttons">
+       ${!ext.blocked?B('viewer-allow-ext','Eye','仅允许查看此文件','','primary','允许查看此文件'):''}
+       ${!ext.blocked?B('viewer-allow-ext-dir','FolderOpen','本会话允许只读查看该目录内文件','','outline','本会话允许此目录'):''}
+       ${B('viewer-locate-ext','ExternalLink','在文件夹中定位','','compact','定位文件')}
+     </div>
+   </div></div>`;
+ }
+ if(v.error) return `<div class="panel-pad"><div class="notice">${h(v.error)}</div></div>`;
+ const info=v.info;
+ if(!info) return empty('FileText','无法读取该文件');
+ const scopeLabel=info.scope==='external'?'项目外只读':info.scope==='attachment'?'会话附件':'项目文件';
+ const isMd=info.kind==='markdown';
+ const mdRendered=isMd&&v.mdRender!==false;
+ let contentHtml='';
+ if(info.kind==='image'&&info.data) {
+   contentHtml=`<div class="viewer-image-wrap"><img src="data:${h(info.mime)};base64,${h(info.data)}" alt="${h(info.name)}" ${act('viewer-zoom')}></div>`;
+ } else if(info.text!=null) {
+   if(mdRendered) {
+     contentHtml=`<div class="viewer-md prose">${prose(info.text)}</div>`;
+   } else {
+     const rawLines=info.text.split('\n');
+     const hl=info.lang?highlightCode(info.text,info.lang).split('\n'):null;
+     const rows=rawLines.map((lineText,i)=>{
+       const ln=(info.first||1)+i;
+       const codeHtml=hl&&hl[i]!=null?hl[i]:(h(lineText)||' ');
+       return `<div class="source-line${ln===info.line?' line-selected':''}"><span>${ln}</span><code>${codeHtml||' '}</code></div>`;
+     }).join('');
+     contentHtml=`<div class="viewer-code">${rows}</div>`;
+   }
+ } else {
+   contentHtml=`<div class="empty-mini">${I('File',24)}<b>无法内嵌预览该二进制文件</b><span>可在文件夹中定位或用系统默认程序打开。</span></div>`;
+ }
+ return `<div class="panel-pad viewer-wrap">
+   <div class="viewer-meta">
+     <span class="viewer-scope ${h(info.scope||'project')}">${h(scopeLabel)}</span>
+     ${info.bytes!=null?`<small>${bytes(info.bytes)}</small>`:''}
+     ${info.count?`<small>共 ${info.count} 行</small>`:''}
+     <span class="grow"></span>
+     ${isMd?B('viewer-toggle-md',mdRendered?'FileCode':'BookOpen',mdRendered?'查看源码':'排版预览','','compact',mdRendered?'源码':'排版',13):''}
+     ${info.truncated&&!v.full?B('viewer-load-full','ScrollText','加载全文','','compact','全文',13):''}
+   </div>
+   <div class="viewer-path-bar">
+     <code class="clip" title="${h(info.path||info.relative)}">${h(info.relative||info.path)}</code>
+     ${B('copy-path','Copy','复制路径',info.path||info.relative,'tiny','',13)}
+     ${B('viewer-locate','FolderOpen','在文件夹中定位','','tiny','',13)}
+     ${info.canOpen?B('viewer-open','ExternalLink','用默认程序打开','','tiny','',13):''}
+   </div>
+   ${contentHtml}
+ </div>`;
+}
+
+/**
+ * 右侧边栏「侧边追问」视图：独立只读上下文，不写入主会话、不改动项目文件。
+ */
+export function sideChat(s) {
+ const sc=s.sideChat||{items:[],selection:null,member_id:''};
+ const sel=sc.selection;
+ const activeMemberId=sc.member_id||s.thread?.lead_id||'';
+ const items=sc.items||[];
+ return `<div class="panel-pad side-chat-wrap">
+   <div class="side-chat-head">
+     <select id="side-member-select" class="review-select" aria-label="选择侧边回答成员">
+       ${s.members.map(p=>`<option value="${h(p.id)}" ${p.id===activeMemberId?'selected':''}>${h(p.name)}${p.id===s.thread?.lead_id?'（主）':p.kind==='api'?'（API）':''}</option>`).join('')}
+     </select>
+     ${items.length||sel?B('side-clear','Trash2','清空侧边追问','','tiny','',14):''}
+   </div>
+   ${sel?`<div class="side-context-card">
+     <div class="side-context-head">
+       <span>${I('Quote',12)} 选中片段${sel.author?' · '+h(sel.author):''}</span>
+       ${B('side-drop-sel','X','移除引用上下文','','tiny','',12)}
+     </div>
+     <div class="side-context-body">${h(sel.excerpt)}</div>
+     ${sel.comment?`<div class="side-context-note">批注：${h(sel.comment)}</div>`:''}
+   </div>`:''}
+   <div class="side-messages">
+     ${items.length?items.map(it=>it.role==='user'
+       ? `<div class="side-msg user"><div class="side-bubble">${h(it.text)}</div></div>`
+       : `<div class="side-msg bot">
+            <div class="side-msg-head">${avatar(it.member_kind||'antigravity',18)}<b>${h(it.member_name||'Agent')}</b>${it.model?`<small class="clip">${h(it.model)}</small>`:''}</div>
+            <div class="prose side-prose">${prose(it.text)}</div>
+            <div class="side-msg-actions">
+              ${B('side-copy','CopyClean','复制回答',it.id,'tiny','',13)}
+              ${B('side-to-main','QuoteClean','引用到主对话',it.id,'compact','引用到主对话',13)}
+            </div>
+          </div>`
+     ).join(''):empty('MessagesSquare','侧边快速追问','在左侧划选任意文本点「在侧边聊天中提问」，或直接在这里发问。追问严格只读，不会写入主对话流。')}
+     ${s.sideAsking?`<div class="side-msg bot"><div class="side-loading">${I('LoaderCircle',14,'spin')}<span>正在只读思考回答…</span></div></div>`:''}
+   </div>
+ </div>`;
+}
+
+export function sideChatBottom(s) {
+ return `<div class="task-box side-box">
+   <textarea id="side-input" rows="2" placeholder="针对选中内容继续追问…（Enter 发送，不污染主对话）" ${s.sideAsking?'disabled':''}></textarea>
+   <div class="split">
+     <small class="muted">只读追问 · 不改项目文件</small>
+     ${B('side-send','ArrowUp','发送侧边提问','','send','',16)}
+   </div>
+ </div>`;
 }
 
 function annCard(a,head='') {
@@ -145,6 +266,13 @@ export function changes(s) {
  </div>`:'';
  const wts=s.room?.worktrees||[];
  const activeWt=s.activeWorktree||'';
+ const dirs=workspaceDirs(s);
+ const curRoot=s.activeRoot&&dirs.includes(s.activeRoot)?s.activeRoot:(dirs[0]||'');
+ const rootBar=dirs.length>1&&!activeWt?`<div class="review-bar wt-bar">
+   <select id="root-select" class="review-select" aria-label="切换项目文件夹">
+     ${dirs.map((dir,i)=>`<option value="${h(dir)}" ${dir===curRoot?'selected':''}>${i===0?'主目录 · ':'附加目录 · '}${h(base(dir))}（${h(dir)}）</option>`).join('')}
+   </select>
+ </div>`:'';
  const wtBar=wts.length?`<div class="review-bar wt-bar">
    <select id="wt-select" class="review-select" aria-label="切换工作树">
      <option value="" ${!activeWt?'selected':''}>主工作区</option>
@@ -152,7 +280,7 @@ export function changes(s) {
    </select>
    ${activeWt?`<div class="wt-actions">${B('wt-preview','GitBranch','预检并应用回主工作区',activeWt,'compact','预检并应用')}${B('wt-patch','Copy','复制完整 Patch',activeWt,'compact','复制 Patch',13)}${B('wt-remove','Trash2','清理独立工作树',activeWt,'compact danger','清理',13)}</div>`:''}
  </div>`:'';
- return `<div class="panel-pad"><div class="split"><b>工作区变更</b>${B('reload-diff','RefreshCw','刷新变更')}</div>${wtBar}
+ return `<div class="panel-pad"><div class="split"><b>工作区变更</b>${B('reload-diff','RefreshCw','刷新变更')}</div>${rootBar}${wtBar}
  ${d?.head||d?.total_files?`<div class="diff-meta">${d.head?`<span class="head-chip">HEAD ${h(d.head)}</span>`:''}${d.total_files?`<span>共 ${d.total_files} 个变更文件${d.files_truncated?'（展示前 '+d.files.length+' 项）':''}</span>`:''}${openAnns.length?`<span class="accent">${openAnns.length} 条待发批注</span>`:''}</div>`:''}
  ${!d?'<p>读取中…</p>':d.error?'<p>'+h(d.error)+'</p>':d.files?.length?d.files.map(f=>{
    const fc=anns.filter(a=>a.file===f.path&&a.status==='open').length;
@@ -169,15 +297,18 @@ export const contextKeys=[['goal','目标'],['decisions','已确认的决定'],[
 export function context(s) {
  const ctx=s.room?.context||{};
  const rules=s.projectRules;
+ const dirs=workspaceDirs(s);
+ const curRoot=s.activeRoot&&dirs.includes(s.activeRoot)?s.activeRoot:(dirs[0]||'');
  return `<div class="panel-pad"><div class="split"><b>共享状态卡</b>${B('save-context','Check','保存状态卡','','compact','保存')}</div>
   <p class="hint">每轮协作开始时自动冻结并按需传给本地成员（API 顾问仍须单独确认）。列表每行一项。</p>
   ${contextKeys.map(([k,n])=>`<label class="stack">${n}<textarea data-field="${k}" rows="${k==='goal'?4:3}" placeholder="暂无记录">${h(Array.isArray(ctx[k])?ctx[k].join('\n'):ctx[k])}</textarea></label>`).join('')}
   <div class="rules-box">
     <div class="split"><b>项目规则文件（只读感知）</b>${B('reload-rules','RefreshCw','重新扫描项目规则')}</div>
+    ${dirs.length>1?`<select id="rules-root-select" class="review-select" style="width:100%;margin:6px 0" aria-label="选择规则目录">${dirs.map((d,i)=>`<option value="${h(d)}" ${d===curRoot?'selected':''}>${i===0?'主目录 · ':'附加目录 · '}${h(base(d))}</option>`).join('')}</select>`:''}
     ${s.thread?.unassigned?'<p class="hint">无项目归属会话默认不继承外部项目规则。</p>':
       !rules?'<p class="hint">扫描中…</p>':
       rules.length?rules.map((r,i)=>row('preview-rule','BookOpen',r.name,String(i),`<small>${bytes(r.bytes)}</small>`)).join('')+'<p class="hint">由各本地引擎原生加载，不会重复注入或自动外发给 API。</p>':
-      '<p class="hint">当前项目根目录未检测到 AGENTS.md / CLAUDE.md。</p>'}
+      '<p class="hint">当前目录未检测到 AGENTS.md / CLAUDE.md。</p>'}
   </div></div>`;
 }
 
@@ -187,6 +318,78 @@ export function followItem(f) {
  return `<div class="fu"><div class="split"><small>${f.status==='queued'?(f.forReview?'待主 Agent 核验时送达':'等待下一轮'):h(label(f.status))}</small>
   <span>${pending?B('fu-edit','Pencil','编辑',f.id,'tiny')+B('fu-withdraw','X','撤回',f.id,'tiny'):''}${pending&&f.status!=='queued'?B('fu-retry','RotateCcw','重新发送',f.id,'tiny'):''}</span></div>
   <span>${h(f.text)}</span>${f.error?'<small class="warn">'+h(f.error)+'</small>':''}</div>`;
+}
+
+/**
+ * 主页面输入框正上方的即时审批卡片：直接操作，无需进入活动详情。
+ */
+export function inlineApprovalCard(s) {
+ const pendingTasks=(s.runs||[]).flatMap(r=>r.tasks||[]).filter(t=>t.status==='attention'&&t.request?.id);
+ if(!pendingTasks.length) return '';
+ const idx=Math.max(0,Math.min(pendingTasks.length-1,s.inlineApprovalIdx||0));
+ const t=pendingTasks[idx];
+ const q=t.request;
+ const consent=q.type==='materials';
+ const isQuestion=q.type==='question'||q.type==='decision';
+ const pre=new Set(q.preselected||[]);
+ const hasOpts=Array.isArray(q.options)&&q.options.length>0;
+ const key=`${s.id}|${t.id}|${q.id}`;
+ return `<div class="inline-approval" data-inline-req="${h(q.id)}" data-inline-task="${h(t.id)}" data-inline-thread="${h(s.id)}">
+   <div class="inline-app-head">
+     ${avatar(t.kind,20)}
+     <strong class="clip">${h(t.name)} · ${h(q.title||'需要你的确认')}</strong>
+     <span class="grow"></span>
+     ${pendingTasks.length>1?`<div class="inline-pager">${B('inline-prev','ChevronLeft','上一条','','tiny','',13)}<small>${idx+1}/${pendingTasks.length}</small>${B('inline-next','ChevronRight','下一条','','tiny','',13)}</div>`:''}
+     ${B('task','ExternalLink','在右侧查看完整活动详情',t.id,'compact','详情',12)}
+   </div>
+   ${q.detail?`<p class="inline-app-detail">${h(q.detail)}</p>`:''}
+   ${q.command?`<pre class="inline-app-cmd">${h(q.command)}</pre>`:''}
+   ${consent?`<div class="inline-app-materials">
+     <small class="muted">接收方：${h(q.service||'')} · ${h(q.model||'')}</small>
+     <textarea id="inline-answer" rows="2">${h(q.text||'')}</textarea>
+     ${q.available?.length?`<div class="inline-mat-list">${q.available.map(a=>`<label><input type="checkbox" name="inline-materials" value="${h(a.id)}" ${pre.has(a.id)?'checked':''}> <span class="clip">${h(a.name)}</span></label>`).join('')}</div>`:''}
+     <label class="sync"><input type="checkbox" id="inline-answer-ctx" ${q.includeContext?'checked':''}> 附带该 API 成员最近公开历史</label>
+   </div>`:''}
+   ${isQuestion?`<div class="inline-app-q">
+     ${hasOpts?`<div class="inline-opts">${q.options.map(o=>{const lbl=o.label||o;return `<button type="button" class="inline-opt" ${act('inline-opt',lbl)}>${h(lbl)}</button>`;}).join('')}</div>`:''}
+     <input id="inline-answer" autocomplete="off" placeholder="输入答复或点击上方快捷选项…">
+   </div>`:''}
+   <div class="inline-app-foot">
+     ${B('inline-answer','','拒绝',`${key}|no|0`,'outline compact',consent?'不发送':q.type==='clarify'?'暂不补问':q.type==='dispatch'?'取消分工':'拒绝')}
+     ${q.type==='permission'&&q.canRemember?B('inline-answer','CheckCheck','允许且本会话同类自动放行',`${key}|yes|1`,'outline compact','本会话允许此类',13):''}
+     ${B('inline-answer','Check','确认',`${key}|yes|0`,'primary compact',consent?'确认发送':q.type==='dispatch'?'开始分工':q.type==='clarify'?'同意补问':isQuestion?'确认回复':'允许本次',13)}
+   </div>
+ </div>`;
+}
+
+/**
+ * 窗口右下角浮动审批通知（仅当其他非当前会话存在待审批项时弹出，支持就地一键确认）。
+ */
+export function floatingApprovalDock(s) {
+ const others=(s.pending||[]).filter(p=>p.status==='attention'&&p.thread_id!==s.id&&p.request?.id&&!s.dismissedDock?.has(p.request.id));
+ if(!others.length) return '';
+ const p=others[0];
+ const q=p.request;
+ const key=`${p.thread_id}|${p.task_id}|${q.id}`;
+ const simplePerm=q.type==='permission'||q.type==='dispatch'||q.type==='clarify';
+ return `<div class="approval-dock" role="alertdialog" aria-label="待确认操作">
+   <div class="dock-head">
+     ${avatar(p.member_kind,18)}
+     <div class="grow clip"><strong>${h(p.member_name)} 请求确认</strong><small class="clip">${h(p.thread_title)}${others.length>1?` · 另有 ${others.length-1} 项`:''}</small></div>
+     ${B('dock-dismiss','X','暂时收起',q.id,'tiny','',13)}
+   </div>
+   <div class="dock-body">
+     <b>${h(q.title||p.detail||'需要确认操作')}</b>
+     ${q.command?`<pre class="dock-cmd">${h(q.command)}</pre>`:q.detail?`<p class="dock-detail">${h(q.detail)}</p>`:''}
+   </div>
+   <div class="dock-foot">
+     ${B('jump-task','ExternalLink','跳转查看',`${p.thread_id}:${p.task_id}`,'compact','查看',12)}
+     <span class="grow"></span>
+     ${simplePerm?B('dock-answer','','拒绝',`${key}|no|0`,'outline compact','拒绝'):''}
+     ${simplePerm&&q.type==='permission'&&q.canRemember?B('dock-answer','CheckCheck','本会话允许此类',`${key}|yes|1`,'outline compact','同类允许',12):''}
+     ${simplePerm?B('dock-answer','Check','允许本次',`${key}|yes|0`,'primary compact',q.type==='dispatch'?'开始分工':q.type==='clarify'?'同意':'允许',12):B('jump-task','ArrowRight','前往确认',`${p.thread_id}:${p.task_id}`,'primary compact','前往确认',12)}
+   </div>
+ </div>`;
 }
 
 function question(q,s) {
@@ -204,6 +407,7 @@ function question(q,s) {
    <p class="hint">只发送上方文字和明确勾选的内容。请检查是否包含敏感信息。</p>`:
    q.type==='question'||q.type==='decision'?`${hasOpts?`<div class="decision-opts">${q.options.map(o=>{const lbl=o.label||o;const desc=o.description||'';return `<button type="button" class="decision-opt" ${act('option',lbl)}><div><b>${h(lbl)}</b>${desc?`<small>${h(desc)}</small>`:''}</div></button>`;}).join('')}</div>`:''}<textarea id="answer" placeholder="输入答复或选择上方方案"></textarea>`:''}
   <div class="buttons">${B('answer','','拒绝','no','outline',consent?'不发送':q.type==='clarify'?'暂不补问':q.type==='dispatch'?'取消分工':'拒绝')}
+  ${q.type==='permission'&&q.canRemember?B('answer','CheckCheck','本会话允许此类','yes-remember','outline','本会话允许此类'):''}
   ${B('answer','Check','确认','yes','primary',consent?'确认发送':q.type==='dispatch'?'开始分工':q.type==='clarify'?'同意补问':q.type==='question'||q.type==='decision'?'确认回复':'允许本次')}</div></div>`;
 }
 

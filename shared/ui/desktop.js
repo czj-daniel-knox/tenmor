@@ -9,7 +9,7 @@ const api=async (name,payload={})=>{
   const r=await fetch('/api/'+name,{method:'POST',headers:headers(),body:JSON.stringify(payload),redirect:'error'});
   if(r.status===401) window.chrome?.webview?.postMessage({action:'reconnect'});
   const data=await r.json();
-  if(!r.ok)throw new Error(data.error||'服务异常');
+  if(!r.ok)throw Object.assign(new Error(data.error||'服务异常'),{status:r.status,code:data.code||'',meta:data.meta||null});
   return data;
 };
 async function watch(cursor,update,state) {
@@ -35,6 +35,27 @@ async function watch(cursor,update,state) {
     await wait(backoff);backoff=Math.min(10000,backoff*2);
   }
 }
-const app=await mount({api,watch,plugin:false,session:query.get('session'),settings:query.get('settings')});
-window.chrome?.webview?.addEventListener('message',e=>app?.navigate(e.data));
+const hostPickers=new Map();
+let hostPickSeq=0;
+function hostPick(action,{multi=false,title=''}={}) {
+  if(!window.chrome?.webview?.postMessage) return null;
+  return new Promise(resolve=>{
+    const id='pk-'+(++hostPickSeq);
+    const timer=setTimeout(()=>{if(hostPickers.delete(id))resolve(null);},180000);
+    hostPickers.set(id,paths=>{clearTimeout(timer);resolve(Array.isArray(paths)?paths:[]);});
+    window.chrome.webview.postMessage({action,id,multi:!!multi,title:String(title||'')});
+  });
+}
+const app=await mount({
+  api,watch,plugin:false,session:query.get('session'),settings:query.get('settings'),
+  hostPickFolders:window.chrome?.webview?(opts=>hostPick('pick-folders',opts)):null,
+  hostPickFiles:window.chrome?.webview?(opts=>hostPick('pick-files',opts)):null,
+});
+window.chrome?.webview?.addEventListener('message',e=>{
+  const d=e.data;
+  if(d?.action==='pick-result'&&d.id&&hostPickers.has(d.id)) {
+    const done=hostPickers.get(d.id);hostPickers.delete(d.id);done(d.paths||[]);return;
+  }
+  app?.navigate(d);
+});
 window.chrome?.webview?.postMessage({action:'ready'});
