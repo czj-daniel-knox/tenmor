@@ -1,5 +1,5 @@
 import {modeControl,strategyButton} from './controls.js';
-import {$,$$,act,B,I,row,h,base,when,shortTime,logo,navWordmark,isUnassigned,workspaceLabel,avatar,prose,label,modelName,modelFull,ring,elapsed,effortLabel,effectiveEffort} from './kit.js';
+import {$,$$,act,B,I,row,h,base,when,shortTime,logo,navWordmark,isUnassigned,workspaceLabel,workspaceDirs,avatar,prose,label,modelName,modelFull,ring,elapsed,effortLabel,effectiveEffort} from './kit.js';
 
 export function nav(s) {
  const threads=s.threads.filter(t=>!t.archived);
@@ -11,15 +11,24 @@ export function nav(s) {
  </button>${B('thread-menu','Ellipsis','会话操作',t.thread_id,'tiny')}</div>`;
  const unassigned=[];
  const projects=new Map();
+ // 先挂载已保存的项目（即使尚未创建会话也能在左侧栏直接管理与开会话）
+ for(const p of s.projects||[]) {
+   if(!p?.id||!p.folders?.length) continue;
+   const gKey='proj:'+p.id;
+   projects.set(gKey,{key:gKey,name:p.name||base(p.folders[0]),dirs:p.folders,projectId:p.id,sample:null,list:[]});
+ }
  for(const t of threads) if(!t.pinned) {
    if(isUnassigned(s,t)) {unassigned.push(t);continue;}
-   const path=t.workspace||s.config.default_workspace;
-   if(!projects.has(path))projects.set(path,[]);
-   projects.get(path).push(t);
+   const dirs=workspaceDirs(s,t);
+   const gKey=t.project_id?'proj:'+t.project_id:(dirs.length>1?'multi:'+dirs.map(d=>d.toLowerCase()).join('|'):(t.workspace||s.config.default_workspace));
+   if(!projects.has(gKey))projects.set(gKey,{key:gKey,name:workspaceLabel(s,t),dirs,projectId:t.project_id||'',sample:t,list:[]});
+   const entry=projects.get(gKey);
+   if(!entry.sample)entry.sample=t;
+   entry.list.push(t);
  }
- const group=(key,name,list,icon,allow=false,addAction='create',addTitle='在此项目中新建会话')=>{
+ const group=(key,name,list,icon,allow=false,addAction='create',addTitle='在此项目中新建会话',addVal=key,tip=key,badge='',menuVal='')=>{
    const closed=s.closed.has(key);
-   return `<section><div class="group-head"><button ${act('group',key)} title="${h(key)}" aria-expanded="${!closed}">${I(closed?'ChevronRight':'ChevronDown',12)}${I(icon,15)}<span class="clip">${h(name)}</span></button>${allow?B(addAction,'Plus',addTitle,addAction==='create'?key:'','tiny'):''}</div>
+   return `<section><div class="group-head"><button ${act('group',key)} title="${h(tip)}" aria-expanded="${!closed}">${I(closed?'ChevronRight':'ChevronDown',12)}${I(icon,15)}<span class="clip">${h(name)}</span>${badge?`<small class="proj-badge">${h(badge)}</small>`:''}</button>${menuVal?B('project-menu','Ellipsis','管理项目',menuVal,'tiny','',13):''}${allow?B(addAction,'Plus',addTitle,addVal,'tiny'):''}</div>
    ${closed?'':list.map(item).join('')}</section>`;
  };
  const count=n=>n?'<small class="number">'+n+'</small>':'';
@@ -32,18 +41,28 @@ export function nav(s) {
   </div>
   <div class="scroll nav-list">
    ${pinned.length?group('置顶','置顶',pinned,'Pin'):''}
-   ${unassigned.length?group('无项目归属','无项目归属',unassigned,'Inbox',true,'create-unassigned','新建无项目归属会话'):''}
-   <div class="group-label">项目<span class="grow"></span>${B('new','FolderPlus','选择工作项目','','tiny')}</div>
-   ${[...projects].map(([key,list])=>group(key,base(key),list,'Folder',true)).join('')}
+   ${unassigned.length?group('无项目归属','无项目归属',unassigned,'Inbox',true,'create-unassigned','新建无项目归属会话',''):''}
+   <div class="group-label">项目<span class="grow"></span>${B('project-new','FolderPlus','创建项目','','tiny')}</div>
+   ${[...projects.values()].map(g=>group(
+     g.key,g.name,g.list,g.dirs.length>1?'Layers':'Folder',true,
+     g.projectId?'create-project':(g.dirs.length>1?'create-from-thread':'create'),
+     '在此项目中新建会话',
+     g.projectId||(g.dirs.length>1?g.sample?.thread_id:g.dirs[0]),
+     g.dirs.join('\n'),
+     g.dirs.length>1?`${g.dirs.length} 目录`:'',
+     g.projectId?('p:'+g.projectId):(g.dirs[0]?('d:'+g.dirs[0]):'')
+   )).join('')}
    ${!projects.size&&!unassigned.length?'<div class="hint nav-tip">新会话会按项目显示在这里</div>':''}
   </div>
   <div class="nav-bottom">${row('settings','Settings','设置','',`<span class="muted status"><i class="led ${s.online?'':'off'}"></i>${s.online?'已连接':'重连中'}</span>`)}</div>`;
 }
 export function header(s) {
  const t=s.thread, count=s.tasks().filter(t=>t.status==='attention').length;
+ const dirs=workspaceDirs(s,t);
+ const projTitle=isUnassigned(s,t)?'无项目归属 · 默认工作区：'+(t?.workspace||s.config.app_workspace||s.config.default_workspace):(dirs.length>1?`${workspaceLabel(s,t)}（${dirs.length} 个文件夹）\n`+dirs.join('\n'):t?.workspace);
  const people=`<button class="people" ${act('members')} title="本次会话成员" aria-label="本次会话成员">${s.members.slice(0,4).map(p=>avatar(p.kind,24)).join('')}<span class="avatar more">${s.members.length>4?'+'+(s.members.length-4):I('Plus',14)}</span></button>`;
  return `<div class="crumbs">${s.plugin?B('nav','Menu','切换会话'):s.navOpen&&!s.small?'':B('nav','PanelLeft','打开导航')}
-   <button class="crumb-project" ${act('workspace-menu')} title="${h(isUnassigned(s,t)?'无项目归属 · 默认工作区：'+(t?.workspace||s.config.app_workspace||s.config.default_workspace):t?.workspace)}">${h(workspaceLabel(s,t))}</button><span class="slash">/</span>
+   <button class="crumb-project" ${act('workspace-menu')} title="${h(projTitle)}">${h(workspaceLabel(s,t))}</button><span class="slash">/</span>
    <button class="thread-title" ${act(s.plugin?'nav':'thread-menu',s.id)}><span class="clip">${h(t?.title||'新会话')}</span>${I('ChevronDown',13)}</button></div>
   <div class="head-tools">${s.plugin?'':people}${B('outline','History','会话目录','','outline-open','',17)}${B('activity','ListChecks','活动','','head-tab '+(s.panel==='activity'?'selected':''),s.plugin?'':'活动',17)}
   ${count?`<span class="badge">${count}</span>`:''}
@@ -72,10 +91,14 @@ export function toolbar(s) {
   </div>`;
 }
 export function fileLine(file,show=true) {
-  const doc=/\.(docx?|md|pdf|txt|xlsx|pptx)$/i.test(file);
-  return `<div class="file-line" title="${h(file)}"><span class="file-ico">${I(doc?'FileText':'FileCode',19)}</span><div class="grow clip"><strong>${h(base(file))}</strong>
-   <small>${h(doc?'文档':file)}</small></div>${doc?B('open-file','','打开',file,'compact','打开'):B('diff-file','FileDiff','查看变更',file)}
-  ${show?B('locate','FolderOpen','在文件夹中显示',file):''}</div>`;
+  const doc=/\.(docx?|md|pdf|txt|xlsx|pptx|json|yml|yaml|toml|log|csv)$/i.test(file);
+  const img=/\.(png|jpe?g|webp|gif|svg)$/i.test(file);
+  const isAbs=/^[a-z]:[\\/]/i.test(file);
+  return `<div class="file-line" title="${h(file)}"><span class="file-ico">${I(img?'Eye':doc?'FileText':'FileCode',18)}</span><div class="grow clip"><strong>${h(base(file))}</strong>
+   <small>${h(img?'图片':doc&&!isAbs?'文档':file)}</small></div>
+  ${B('open-ref','Eye','在侧边栏预览',file,'compact','查看',13)}
+  ${!img&&!isAbs?B('diff-file','FileDiff','查看变更',file):''}
+  ${show?B(isAbs?'locate-any':'locate','FolderOpen','在文件夹中显示',file):''}</div>`;
 }
 export function progress(run) {
   const work=run.tasks.filter(t=>t.phase==='work');
@@ -95,14 +118,23 @@ export function message(s,m,last) {
  const first=!mine && (last?.sender!==m.sender||last?.participant_id!==m.participant_id||last?.run_id!==m.run_id);
  const kind=mine?'mine':m.sender==='system'?'system-msg':'agent';
  const marked=s.thread?.bookmarks?.includes(m.id);
- const actions=B('copy','Copy','复制消息',m.id)+B('quote','Quote','引用',m.id)+B('bookmark',marked?'BookmarkCheck':'Bookmark',marked?'取消书签':'添加书签',m.id,marked?'accent':'')+(m.task_id?B('task','ListChecks','查看活动详情',m.task_id):'');
+ const canFork=m.sender!=='system';
+ const actions=B('copy','CopyClean','复制消息',m.id,'msg-act','',14)
+   +(canFork?B('fork','ForkBranch','从此处分支新会话',m.id,'msg-act','',14):'')
+   +B('quote','QuoteClean','引用回复',m.id,'msg-act','',14)
+   +B('bookmark',marked?'BookmarkSolid':'Bookmark',marked?'取消书签':'添加书签',m.id,'msg-act '+(marked?'accent':''),'',14)
+   +(m.task_id?B('task','ListChecks','查看活动详情',m.task_id,'msg-act','',14):'');
  const raw=m.summary||m.title||'';
  const titleLine=!mine&&m.title&&m.summary&&m.title.trim()!==m.summary.trim()&&!m.summary.trim().startsWith('#')?`<div class="msg-title">${h(m.title)}</div>`:'';
  const metaLines=!mine&&(m.verification||m.next_step)?`<div class="msg-meta">${m.verification?`<div><b>核验与变更</b><div class="prose">${prose(m.verification)}</div></div>`:''}${m.next_step?`<div><b>下一步</b><div class="prose">${prose(m.next_step)}</div></div>`:''}</div>`:'';
  const long=raw.length>3200 || raw.split('\n').length>68;
+ const quotesHtml=Array.isArray(m.quotes)&&m.quotes.length
+  ? `<div class="msg-quotes">${m.quotes.map(q=>`<details class="msg-quote-item"><summary>${I('Quote',12)}<span class="clip">${h(q.author?q.author+'：':'')}${h(String(q.excerpt||'').replace(/\s+/g,' ').slice(0,72))}</span>${q.comment?'<em class="quote-has-note">含批注</em>':''}</summary><div class="msg-quote-body"><p>${h(q.excerpt)}</p>${q.comment?`<small>批注：${h(q.comment)}</small>`:''}</div></details>`).join('')}</div>`
+  : '';
  return `<article class="message ${kind} ${memo?'memo':''} ${!mine&&!first?'continued':''}" data-msg="${h(m.id)}">
   ${first?`<header>${m.sender==='system'?logo(18):avatar(m.sender,21)}<b>${h(who)}</b>${m.model?`<span class="model-hint clip">${h(m.model)}</span>`:''}</header>`:''}
   ${memo?`<div class="memo-mark">${I('StickyNote',13)} 仅备忘</div>`:''}
+  ${quotesHtml}
   ${m.attachments?.length?`<div class="file-chips">${m.attachments.map(a=>typeof a==='object'?B('preview','FileText',a.name,a.id,'chip',a.name):'').join('')}</div>`:''}
   ${titleLine}<div class="${mine?'bubble':'prose'} ${long?'long':''}">${mine?h(raw):prose(raw)}</div>
   ${long?B('expand','ChevronDown','展开全文',m.id,'text-link','展开全文'):''}

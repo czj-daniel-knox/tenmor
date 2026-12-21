@@ -282,6 +282,7 @@ export class CollabStore {
       run_id: msg.run_id || '',
       task_id: msg.task_id || '',
       attachments: msg.attachments || [],
+      ...(Array.isArray(msg.quotes) && msg.quotes.length ? { quotes: msg.quotes.slice(0, 6) } : {}),
       files: Array.isArray(msg.files) ? msg.files.slice(0, 30).map((f) => String(f)) : [],
       verification: truncateText(msg.verification || '', 800),
       next_step: truncateText(msg.next_step || '', 400),

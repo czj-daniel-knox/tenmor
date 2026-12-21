@@ -1,12 +1,12 @@
-import {strategies} from '../../shared/policy.mjs';
+import {strategies,approvals} from '../../shared/policy.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {CollabStore} from '../../plugin/server/store.mjs';
 import {ROOT,read,write,locked,now,uid,check,validId} from '../../shared/io.mjs';
 export const DEFAULT_DATA_DIR=path.join(ROOT,'data');
 export const DEFAULT_STUDIO_CONFIG={
-  strategy:'auto', lead_provider:'antigravity', permission_mode:'workspace-write', auto_open_codex:false, reuse_codex_session:true,
-  recent_workspaces:[], theme:'system', reduce_motion:false, enter_send:true, show_activity:true, save_drafts:true,
+  strategy:'auto', lead_provider:'antigravity', permission_mode:'workspace-write', approval_policy:'ask', auto_open_codex:false, reuse_codex_session:true,
+  recent_workspaces:[], projects:[], theme:'system', reduce_motion:false, enter_send:true, show_activity:true, save_drafts:true,
   default_workspace:path.join(ROOT,'workspace')
 };
 const local = c=>c.kind!=='api' && !c.disabled;
@@ -63,7 +63,8 @@ function initialise(t,connections,cfg,isOld) {
   if(!people.length) people.push(newMember(check(connections.find(local),'请先添加本地 Agent'),people));
   const lead=people.find(p=>p.connection_id===preferred)||people[0];
   Object.assign(t,{version:2,participants:people,lead_id:lead.id,lead:lead.connection_id,pending_lead_id:'',
-    strategy:t.strategy||cfg.strategy||'auto',permission_mode:t.permission_mode||t.team_config?.permission_mode||cfg.permission_mode});
+    strategy:t.strategy||cfg.strategy||'auto',permission_mode:t.permission_mode||t.team_config?.permission_mode||cfg.permission_mode,
+    approval_policy:t.approval_policy||cfg.approval_policy||'ask'});
 }
 export class StudioStore extends CollabStore {
   constructor(dataDir=DEFAULT_DATA_DIR) {
@@ -82,13 +83,37 @@ export class StudioStore extends CollabStore {
       if(strategies.some(([key])=>key===patch.strategy))cfg.strategy=patch.strategy;
       if(['system','light','dark'].includes(patch.theme)) cfg.theme=patch.theme;
       if(['read-only','workspace-write','worktree'].includes(patch.permission_mode)) cfg.permission_mode=patch.permission_mode;
+      if(approvals.some(([k])=>k===patch.approval_policy)) cfg.approval_policy=patch.approval_policy;
       for (const k of ['reduce_motion','enter_send','show_activity','save_drafts']) if(typeof patch[k]==='boolean') cfg[k]=patch[k];
       if(patch.default_workspace) cfg.default_workspace=directory(patch.default_workspace);
       if(patch.lead_provider) cfg.lead_provider=validId(patch.lead_provider);
       if(patch.last_thread!==undefined) cfg.last_thread=patch.last_thread?validId(patch.last_thread):'';
       if(Array.isArray(patch.recent_workspaces)) cfg.recent_workspaces=patch.recent_workspaces.filter(v=>typeof v==='string').slice(0,30);
+      if(Array.isArray(patch.projects)) cfg.projects=patch.projects.slice(0,40);
       return write(this.configFile,cfg);
     });
+  }
+  listProjects() {
+    const raw=this.getStudioConfig().projects;
+    return Array.isArray(raw)?raw.filter(p=>p&&typeof p.id==='string'&&Array.isArray(p.folders)&&p.folders.length):[];
+  }
+  saveProject({id='',name='',folders=[],files=[]}={}) {
+    const cleanFiles=normalizeProjectFiles(files);
+    const mergedFolders=normalizeWorkspaces('',[...(Array.isArray(folders)?folders:[]),...cleanFiles.map(f=>path.dirname(f))]);
+    check(mergedFolders.length>0,'请至少选择一个存在的本地文件夹或本地文件');
+    const projectId=id?validId(id):uid('proj');
+    const title=String(name||'').trim().slice(0,60)||(mergedFolders.length>1?`${path.basename(mergedFolders[0])} +${mergedFolders.length-1}`:path.basename(mergedFolders[0]));
+    const item={id:projectId,name:title,folders:mergedFolders,files:cleanFiles,updated_at:now()};
+    const list=this.listProjects().filter(p=>p.id!==projectId);
+    this.updateStudioConfig({projects:[item,...list]});
+    for(const dir of mergedFolders) this.rememberWorkspace(dir);
+    return item;
+  }
+  removeProject(projectId) {
+    const pid=validId(projectId);
+    const list=this.listProjects().filter(p=>p.id!==pid);
+    this.updateStudioConfig({projects:list});
+    return {ok:true,projects:list};
   }
   roomWorkspace(threadId) {
     const dir=path.join(this.defaultWorkspace,'rooms',validId(threadId));
@@ -120,16 +145,103 @@ export class StudioStore extends CollabStore {
   createConversation(input,catalog) {
     const cfg=this.getStudioConfig();
     const threadId=uid('room');
-    const forceUnassigned=input.unassigned===true||input.workspace===null||input.workspace==='';
-    const rawTarget=forceUnassigned?'':(input.workspace||cfg.default_workspace);
-    const unassigned=forceUnassigned?true:(typeof input.unassigned==='boolean'?input.unassigned:this.isUnassignedWorkspace(rawTarget));
-    const workspace=unassigned?this.roomWorkspace(threadId):directory(rawTarget);
+    const proj=input.project_id?this.listProjects().find(p=>p.id===input.project_id):null;
+    const rawFiles=Array.isArray(input.project_files)?input.project_files:proj?.files||[];
+    const cleanFiles=normalizeProjectFiles(rawFiles);
+    const rawFolders=[
+      ...(Array.isArray(input.workspaces)?input.workspaces:[]),
+      ...(proj?.folders||[]),
+      ...cleanFiles.map(f=>path.dirname(f)),
+    ].filter(Boolean);
+    const forceUnassigned=input.unassigned===true||(!rawFolders.length&&(input.workspace===null||input.workspace===''));
+    const rawPrimary=forceUnassigned?'':(input.workspace||rawFolders[0]||cfg.default_workspace);
+    const unassigned=forceUnassigned?true:(typeof input.unassigned==='boolean'?input.unassigned:(!rawFolders.length&&this.isUnassignedWorkspace(rawPrimary)));
+    const workspaces=unassigned?[]:normalizeWorkspaces(rawPrimary,rawFolders);
+    const workspace=unassigned?this.roomWorkspace(threadId):workspaces[0];
+    const projectName=unassigned?'':String(input.project_name||proj?.name||'').trim().slice(0,60);
     const t={title:String(input.title||'新会话').trim().slice(0,100),workspace,unassigned,thread_id:threadId,status:'idle',
+      ...(workspaces.length?{workspaces}:{}),...(projectName?{project_name:projectName}:{}),...(proj?.id||input.project_id?{project_id:proj?.id||validId(input.project_id)}:{}),
+      ...(cleanFiles.length?{project_files:cleanFiles}:{}),
       created_at:now(),updated_at:now(),archived:false,pinned:false};
     initialise(t,catalog,cfg,false);
     locked(this.threadsFile,()=>this._writeThreadsMap({...this._readThreadsMap(),[t.thread_id]:t}));
-    if(!unassigned) this.rememberWorkspace(workspace);
+    if(!unassigned) {
+      for(const dir of workspaces) this.rememberWorkspace(dir);
+    }
     return t;
+  }
+  forkConversation(sourceId,{message_id='',title=''}={},catalog=[]) {
+    const src=check(this.getThread(validId(sourceId)),'找不到源会话',404);
+    const allMsgs=this.getMessages(src.thread_id,{limit:10000});
+    let picked=allMsgs;
+    let cutMsg=allMsgs.at(-1)||null;
+    if(message_id) {
+      const idx=allMsgs.findIndex(m=>m.id===message_id);
+      check(idx>=0,'找不到要分支的目标消息',404);
+      picked=allMsgs.slice(0,idx+1);
+      cutMsg=allMsgs[idx];
+    }
+    const threadId=uid('room');
+    const unassigned=Boolean(src.unassigned);
+    const workspace=unassigned?this.roomWorkspace(threadId):src.workspace;
+    const workspaces=unassigned?[]:(Array.isArray(src.workspaces)&&src.workspaces.length?[...src.workspaces]:[workspace]);
+    const baseTitle=String(title||'').trim()||`${String(src.title||'新会话').replace(/\s*·\s*分支(?:\s*\d+)?$/,'')} · 分支`;
+    const idMap=new Map();
+    const participants=(src.participants||[]).map(p=>{
+      const nextId=uid('p');
+      idMap.set(p.id,nextId);
+      return {id:nextId,connection_id:p.connection_id,kind:p.kind,name:p.name,model:p.model||'',effort:p.effort||'',...(p.approval_policy?{approval_policy:p.approval_policy}:{}),session_id:'',driver:''};
+    });
+    const leadId=idMap.get(src.lead_id)||participants.find(p=>p.kind!=='api')?.id||participants[0]?.id||'';
+    const next={
+      version:2,
+      thread_id:threadId,
+      title:baseTitle.slice(0,100),
+      workspace,
+      unassigned,
+      ...(workspaces.length?{workspaces}:{}),
+      ...(src.project_id?{project_id:src.project_id}:{}),
+      ...(src.project_name?{project_name:src.project_name}:{}),
+      ...(src.project_files?.length?{project_files:[...src.project_files]}:{}),
+      participants,
+      lead_id:leadId,
+      lead:participants.find(p=>p.id===leadId)?.connection_id||src.lead||'antigravity',
+      pending_lead_id:'',
+      strategy:src.strategy||'auto',
+      permission_mode:src.permission_mode||'workspace-write',
+      approval_policy:src.approval_policy||'ask',
+      status:'idle',
+      archived:false,
+      pinned:false,
+      bookmarks:[],
+      forked_from:{thread_id:src.thread_id,title:src.title,message_id:cutMsg?.id||'',at:now()},
+      created_at:now(),
+      updated_at:now(),
+    };
+    if(!next.participants.length&&catalog.length) initialise(next,catalog,this.getStudioConfig(),false);
+    locked(this.threadsFile,()=>this._writeThreadsMap({...this._readThreadsMap(),[threadId]:next}));
+    const srcCtx=this.getContext(src.thread_id);
+    if(srcCtx) {
+      const ctxFields={};
+      for(const k of ['goal','decisions','contracts','modified_files','known_pitfalls','todos']) {
+        if(srcCtx[k]&&(typeof srcCtx[k]==='string'?srcCtx[k].trim():srcCtx[k].length)) ctxFields[k]=srcCtx[k];
+      }
+      if(Object.keys(ctxFields).length) this.updateContext(threadId,ctxFields,{replace:true});
+    }
+    const oldMarks=new Set(src.bookmarks||[]);
+    const nextMarks=[];
+    const attachmentIds=[];
+    for(const m of picked) {
+      const {id:oldMsgId,task_id:_,run_id:__,...rest}=m;
+      const cloned=this.appendMessage(threadId,{...rest,participant_id:idMap.get(m.participant_id)||m.participant_id||''});
+      if(oldMarks.has(oldMsgId)) nextMarks.push(cloned.id);
+      for(const a of m.attachments||[]) if(a?.id) attachmentIds.push(a.id);
+    }
+    if(nextMarks.length) {
+      this.change(threadId,t=>{t.bookmarks=nextMarks;},false);
+      next.bookmarks=nextMarks;
+    }
+    return {thread:this.getThread(threadId),attachmentIds};
   }
   change(id,fn,touch=true) {
     return locked(this.threadsFile,()=>{
@@ -147,23 +259,42 @@ export class StudioStore extends CollabStore {
       if(strategies.some(([key])=>key===input.strategy))t.strategy=input.strategy;
       if(input.title?.trim()) t.title=input.title.trim().slice(0,100);
       if(['read-only','workspace-write','worktree'].includes(input.permission_mode)) t.permission_mode=input.permission_mode;
-      const changingWorkspace=input.unassigned!==undefined||input.workspace!==undefined;
+      if(approvals.some(([k])=>k===input.approval_policy)) t.approval_policy=input.approval_policy;
+      const changingWorkspace=input.unassigned!==undefined||input.workspace!==undefined||Array.isArray(input.workspaces)||Array.isArray(input.project_files)||input.project_id!==undefined;
       if(changingWorkspace) {
         const hasSession=(t.participants||[]).some(p=>!!p.session_id);
-        const wantUnassigned=input.unassigned===true||input.workspace===null||input.workspace==='';
-        const nextDir=wantUnassigned?this.roomWorkspace(t.thread_id):(typeof input.workspace==='string'&&input.workspace.trim()?directory(input.workspace):t.workspace);
-        const actuallyMoved=!sameWorkspacePath(nextDir,t.workspace)||Boolean(t.unassigned)!==wantUnassigned;
-        if(actuallyMoved&&(hasSession||hasHistory)){
-          check(false,'已有对话历史或底层会话时不能静默切换项目，请新建会话或先重置成员会话',409);
+        const proj=input.project_id?this.listProjects().find(p=>p.id===input.project_id):null;
+        const cleanFiles=Array.isArray(input.project_files)?normalizeProjectFiles(input.project_files):(proj?.files?normalizeProjectFiles(proj.files):undefined);
+        const rawList=[
+          ...(Array.isArray(input.workspaces)?input.workspaces:[]),
+          ...(proj?.folders||[]),
+          ...(cleanFiles?cleanFiles.map(f=>path.dirname(f)):[]),
+        ].filter(Boolean);
+        const wantUnassigned=input.unassigned===true||(!rawList.length&&(input.workspace===null||input.workspace===''));
+        const nextDirs=wantUnassigned?[]:normalizeWorkspaces(typeof input.workspace==='string'&&input.workspace.trim()?input.workspace:(rawList[0]||t.workspace),rawList);
+        const nextDir=wantUnassigned?this.roomWorkspace(t.thread_id):nextDirs[0];
+        const primaryChanged=!sameWorkspacePath(nextDir,t.workspace)||Boolean(t.unassigned)!==wantUnassigned;
+        if(primaryChanged&&(hasSession||hasHistory)){
+          check(false,'已有对话历史或底层会话时不能静默切换主项目目录，请新建会话或先重置成员会话',409);
         }
         if(wantUnassigned) {
           t.workspace=nextDir;
           t.unassigned=true;
-        } else if(typeof input.workspace==='string'&&input.workspace.trim()) {
+          delete t.workspaces;delete t.project_id;delete t.project_name;delete t.project_files;
+        } else {
           t.workspace=nextDir;
           t.unassigned=this.isUnassignedWorkspace(nextDir);
-          if(!t.unassigned) remember=nextDir;
+          if(!t.unassigned) {
+            t.workspaces=nextDirs;
+            if(proj?.id||input.project_id) t.project_id=proj?.id||validId(input.project_id);
+            if(input.project_name!==undefined||proj?.name) t.project_name=String(input.project_name??proj?.name??'').trim().slice(0,60);
+            if(cleanFiles!==undefined) t.project_files=cleanFiles;
+            remember=nextDir;
+          }
         }
+      }
+      if(input.project_name!==undefined&&!changingWorkspace&&!t.unassigned) {
+        t.project_name=String(input.project_name||'').trim().slice(0,60);
       }
       for(const k of ['archived','pinned']) if(typeof input[k]==='boolean') t[k]=input[k];
     });
@@ -202,6 +333,13 @@ export class StudioStore extends CollabStore {
           Object.assign(p,selection(c,op.model??p.model,op.effort));
           delete p.previous_model;
         }
+        if(op.approval_policy!==undefined) {
+          if(!op.approval_policy||op.approval_policy==='inherit') delete p.approval_policy;
+          else {
+            check(approvals.some(([k])=>k===op.approval_policy),'不支持的审批策略');
+            p.approval_policy=op.approval_policy;
+          }
+        }
         if(op.reset) {
           check(!busy,'请等当前轮结束后再新建底层会话');
           p.session_id=p.driver='';delete p.isolated;
@@ -237,4 +375,33 @@ export class StudioStore extends CollabStore {
 export function directory(dir) {
   check(typeof dir==='string' && path.isAbsolute(dir) && fs.statSync(dir,{throwIfNoEntry:false})?.isDirectory(),'请选择存在的本地项目文件夹');
   return path.resolve(dir);
+}
+export function normalizeWorkspaces(primary='',list=[]) {
+  const seen=new Set();
+  const out=[];
+  for(const raw of [primary,...(Array.isArray(list)?list:[])]) {
+    if(!raw||typeof raw!=='string'||!raw.trim()) continue;
+    const resolved=directory(raw.trim());
+    const low=resolved.replace(/[\\/]+$/,'').toLowerCase();
+    if(seen.has(low)) continue;
+    seen.add(low);
+    out.push(resolved);
+    if(out.length>=12) break;
+  }
+  return out;
+}
+export function normalizeProjectFiles(files=[]) {
+  const seen=new Set();
+  const out=[];
+  for(const raw of (Array.isArray(files)?files:[])) {
+    if(!raw||typeof raw!=='string'||!raw.trim()) continue;
+    const p=path.resolve(raw.trim());
+    check(path.isAbsolute(p)&&fs.statSync(p,{throwIfNoEntry:false})?.isFile(),'请选择存在的本地文件');
+    const low=p.toLowerCase();
+    if(seen.has(low)) continue;
+    seen.add(low);
+    out.push(p);
+    if(out.length>=20) break;
+  }
+  return out;
 }

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {capability,routingTarget} from '../../shared/policy.mjs';
+import {capability,routingTarget,effectiveApproval} from '../../shared/policy.mjs';
 import {planPrompt,decodePlan,needPlan,contextFor,verifyPrompt,integratedReviewSuffix,compact,questionFor,failed as stopped,freezeSharedContext} from './routing.mjs';
 import {account,comparable,digest} from './accounting.mjs';
 import {Journal} from './journal.mjs';
@@ -25,7 +25,9 @@ export class Scheduler extends Journal {
     this.active=new Map();
     this.externalClaims=new Map();
     this.workspaceLocks=new Map();
+    this.sessionApprovals=new Map();
   }
+  clearSessionApprovals(id){if(id)this.sessionApprovals.delete(id);}
   _workspaceLockKey(t){
     if(!t||t.unassigned||t.permission_mode!=='workspace-write'||!t.workspace)return '';
     return path.resolve(t.workspace).replace(/[\\/]+$/,'').toLowerCase();
@@ -91,7 +93,7 @@ export class Scheduler extends Journal {
     const requestId=validId(input.client_id);
     validId(id);
     const file=path.join(this.dir(id),'requests.json');
-    const signature=digest([input.text,input.target,input.task_id,input.memo,input.attachments,input.sync,input.includeContext,input.ignore_mention]);
+    const signature=digest([input.text,input.target,input.task_id,input.memo,input.attachments,input.quotes,input.sync,input.includeContext,input.ignore_mention]);
     const prev=read(file,[]).find(v=>v.key===requestId);
     if(prev){
       check(prev.signature===signature,'该发送标识已用于另一条消息',409);
@@ -133,7 +135,16 @@ export class Scheduler extends Journal {
     }
     if(!target && !input.ignore_mention && /^@[^@\s]+(?:\s|$)/.test(text)) throw new Error('找不到提及的成员，请从 @ 列表选择');
     const attachments=this.materials.selected(id,input.attachments||[]).map(v=>v.id);
-    const data={text,body:tag.text||text,target,attachments,task_id:ref?.id||'',sync:!!input.sync,includeContext:!!input.includeContext,
+    const quotes=Array.isArray(input.quotes)?input.quotes.filter(q=>q&&typeof q.excerpt==='string'&&q.excerpt.trim()).slice(0,6).map(q=>({
+      id:String(q.id||uid('q')).slice(0,40),
+      message_id:String(q.message_id||'').slice(0,80),
+      author:String(q.author||'').trim().slice(0,48),
+      excerpt:String(q.excerpt).trim().slice(0,1400),
+      comment:String(q.comment||'').trim().slice(0,600),
+    })):[];
+    const quotePrefix=quotes.length?`【引用片段】\n${quotes.map((q,i)=>`${i+1}. ${q.author?`[${q.author}] `:''}“${q.excerpt}”${q.comment?`\n   用户批注：${q.comment}`:''}`).join('\n')}\n\n`:'';
+    const rawBody=tag.text||text;
+    const data={text,body:quotePrefix+rawBody,target,attachments,quotes,task_id:ref?.id||'',sync:!!input.sync,includeContext:!!input.includeContext,
       route:ref?'task':input.target||input.ignore_mention?'fixed':'chat',
       ...(input.retry_of?{retry_of:input.retry_of}:{}),...(input.origin?{origin:input.origin}:{})};
     if(active) {
@@ -297,11 +308,13 @@ export class Scheduler extends Journal {
   }
   start(t,data) {
     const id=t.thread_id,all=this.registry.list();
+    const cfg=this.store.getStudioConfig();
     const members=t.participants.map((p,i)=>{
       const c=all.find(q=>q.id===p.connection_id);
-      const access=capability(p,t.permission_mode,c);
+      const approval=effectiveApproval(p,t,cfg);
+      const access=capability(p,t.permission_mode,c,approval);
       const available=!!(c&&access.allowed&&(!['missing','error','login'].includes(c.status)||c.desktopReady||p.driver==='desktop'||c.transport==='desktop'));
-      return {...p,access,available,slot:i+1};
+      return {...p,approval,access,available,slot:i+1};
     });
     const member=check(members.find(p=>p.id===(data.target||t.lead_id)),'成员已移除，请重新选择');
     check(member.access.allowed,member.name+' · '+member.access.note+'。请调整会话权限或改选主 Agent。');
@@ -329,7 +342,7 @@ export class Scheduler extends Journal {
       });
       this.publish('thread',id,{thread:q});
       if(data.replay)this.chat(id,run,null,data.text,'retry',{sender:'system'});
-      else if(!data.task_id && data.origin!=='watch') this.chat(id,run,null,data.text,'request',{attachments:x.attachments.map(describe)});
+      else if(!data.task_id && data.origin!=='watch') this.chat(id,run,null,data.text,'request',{attachments:x.attachments.map(describe),...(data.quotes?.length?{quotes:data.quotes}:{})});
       if(data.origin==='watch') this.chat(id,run,null,'已接收 Codex 回执，交由 Antigravity 核验。','handoff',{sender:'system'});
       this.save(run);
     } catch(e) {
@@ -624,6 +637,10 @@ export class Scheduler extends Journal {
   async ask(x,task,request,tc=x.tasks.get(task.id)) {
     const ctrl=tc?.controller;
     ctrl?.signal.throwIfAborted();
+    if(request.type==='permission'&&request.scopeKey&&this.sessionApprovals.get(x.id)?.has(request.scopeKey)) {
+      this.event(x.run,task,{kind:'answer',title:'已按本会话记忆自动允许：'+safeText(request.title||request.scopeKey,120)});
+      return true;
+    }
     if(tc?.ticket) throw new Error('仍有待处理的授权');
     const ticket=deferred();
     if(tc) tc.ticket=ticket;
@@ -658,6 +675,11 @@ export class Scheduler extends Journal {
       value={text,materials:this.materials.selected(id,data.attachments||[]),includeContext:data.includeContext===true};
     } else if(value && (req.type==='question'||req.type==='decision')) {
       value=String(data.text||'').trim();check(value,'请填写答复');
+    }
+    if(value && req.type==='permission' && data.remember===true && req.scopeKey) {
+      let set=this.sessionApprovals.get(id);
+      if(!set){set=new Set();this.sessionApprovals.set(id,set);}
+      set.add(req.scopeKey);
     }
     tc.ticket.used=true;
     tc.ticket.resolve(value);
@@ -711,12 +733,14 @@ export class Scheduler extends Journal {
       let text=prompt,materials=selected,includeContext=x.data.includeContext;
       // 后端强制判定 API 外发授权级别：仅纯手写无附件无历史直发可免弹窗；凡带附件/历史/状态卡/派单/重试/改投均强制确认
       const hasExtraMaterial=Array.isArray(materials)&&materials.length>0;
+      const hasQuotes=Array.isArray(x.data?.quotes)&&x.data.quotes.length>0;
       const needApiConfirm=api && (
         task.phase!=='direct' ||
         x.data.origin==='confirm' ||
         x.data.origin==='retry' ||
         Boolean(x.data.origin?.startsWith('mcp')) ||
         hasExtraMaterial ||
+        hasQuotes ||
         Boolean(includeContext) ||
         Boolean(x.injectedContext)
       );
@@ -741,6 +765,29 @@ export class Scheduler extends Journal {
           attachments:task.sent,
           at:now(),
         };
+      }
+      // 分支首轮无缝续接 + 多文件夹项目边界提示（仅对尚无底层会话的本地成员注入，绝不绕过 API 门禁）
+      if(!api && !member.session_id) {
+        const extraBlocks=[];
+        const allDirs=Array.isArray(t.workspaces)&&t.workspaces.length?t.workspaces:[t.workspace].filter(Boolean);
+        if(!t.unassigned && (allDirs.length>1 || t.project_files?.length)) {
+          extraBlocks.push([
+            '【多文件夹项目范围】',
+            '主工作目录：'+allDirs[0],
+            allDirs.length>1?'附加项目目录：\n- '+allDirs.slice(1).join('\n- '):'',
+            t.project_files?.length?'项目焦点文件：\n- '+t.project_files.join('\n- '):'',
+          ].filter(Boolean).join('\n'));
+        }
+        if(t.forked_from?.thread_id) {
+          const hist=this.store.getMessages(id,{limit:24,includeMemo:false})
+            .filter(m=>m.sender!=='system'&&m.run_id!==run.id)
+            .slice(-10);
+          if(hist.length) {
+            const snippet=hist.map(m=>`${m.sender==='user'?'用户':(m.display_name||m.sender)}：${String(m.summary||'').slice(0,550)}`).join('\n\n').slice(0,5500);
+            extraBlocks.push(`【分支前公开对话背景（已从「${t.forked_from.title||t.forked_from.thread_id}」分支，仅供参考）】\n${snippet}`);
+          }
+        }
+        if(extraBlocks.length) text=extraBlocks.join('\n\n')+'\n\n'+text;
       }
       // 统一 Worktree 调度层管理：worktree 模式下为所有受支持的本地引擎（Codex App Server / ACP / Pi）分配独立工作树目录
       let workCwd=t.workspace||this.store.defaultWorkspace;
@@ -782,7 +829,10 @@ export class Scheduler extends Journal {
         ctx.approvedContext=includeContext?this.history(id,member):[];
         ctx.bind({session_id:member.session_id||uid('chat'),driver:'api'});
       } else {
-        Object.assign(ctx,{cwd:workCwd,permission:run.permission,sessionDir:path.join(this.store.dataDir,'sessions',member.id),
+        const cfg=this.store.getStudioConfig();
+        const approval=effectiveApproval(member,t,cfg);
+        const allowedDirs=Array.isArray(t.workspaces)&&t.workspaces.length?t.workspaces:[workCwd];
+        Object.assign(ctx,{cwd:workCwd,permission:run.permission,approval,allowedDirs,sessionDir:path.join(this.store.dataDir,'sessions',member.id),
           history:['acp','antigravity'].includes(member.kind)?JSON.stringify(this.history(id,member)).slice(-24000):''});
       }
       ctrl.signal.throwIfAborted();

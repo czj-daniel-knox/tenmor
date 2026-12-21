@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = '2.1.0'
+  [string]$Version = '3.0.1'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -97,7 +97,9 @@ Write-Host '[OK] 发布包隐私与纯净度校验通过（0 命中）' -Foregro
 $zipName = "Tenmor-v$Version-win-x64.zip"
 $zipPath = Join-Path $relDir $zipName
 Write-Host "[Package] 6. 生成压缩包：$zipPath" -ForegroundColor Cyan
-Compress-Archive -Path (Join-Path $relDir 'stage\Tenmor\*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $relDir 'stage\Tenmor'), $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
 $sumPath = Join-Path $relDir 'SHA256SUMS.txt'

@@ -42,7 +42,13 @@ export async function runPi(w,ctx) {
         ref:p.toolCallId,status:p.isError?'failed':end?'done':'running',files:p.args?.path?[p.args.path]:[],output:safeText(publicText(p.result)),duration:p.durationMs});
     } else if(type==='extension_ui_request') {
       if(['confirm','select','input'].includes(p.method)) {
-        ctx.ask({type:p.method==='confirm'?'permission':'question',title:p.title||'Pi',detail:safeText(p.message),options:p.options})
+        if(p.method==='confirm'&&ctx.approval==='full-auto') {
+          event({kind:'info',title:'已按「完全自主」自动确认：'+safeText(p.title||p.message||'Pi 操作',120)});
+          w.send({type:'extension_ui_response',id:p.id,confirmed:true});
+          return;
+        }
+        const scopeKey=p.method==='confirm'?'pi:confirm:'+String(p.title||'confirm').slice(0,40):'';
+        ctx.ask({type:p.method==='confirm'?'permission':'question',title:p.title||'Pi',detail:safeText(p.message),options:p.options,scopeKey,canRemember:p.method==='confirm'})
           .then(v=>w.send({type:'extension_ui_response',id:p.id,...(p.method==='confirm'?{confirmed:!!v}:v?{value:v}:{cancelled:true})})).catch(()=>{});
       } else if(p.method==='notify') event({kind:'info',title:safeText(p.message)});
     } else if(type==='agent_settled') {

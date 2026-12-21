@@ -181,9 +181,49 @@ if (-not (Test-Path -LiteralPath $pluginModules) -or -not (Test-Path -LiteralPat
   }
 }
 
-# 5. 创建桌面与开始菜单快捷方式
+# 5. 创建桌面与开始菜单快捷方式（同步写入一致的 AppUserModel.ID，避免任务栏出现重复图标）
 $installedExe = Join-Path $targetRoot 'AgentCollab.exe'
 if (-not $NoShortcuts -and (Test-Path -LiteralPath $installedExe)) {
+  $aumidCode = @"
+using System;
+using System.Runtime.InteropServices;
+public static class TenmorShortcutAumid {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink {}
+  [ComImport, Guid("0000010b-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPersistFile {
+    void GetClassID(out Guid pClassID);
+    [PreserveSig] int IsDirty();
+    void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+    void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, bool fRemember);
+    void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+    void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
+  }
+  [StructLayout(LayoutKind.Sequential, Pack = 4)]
+  struct PropertyKey { public Guid fmtid; public uint pid; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct PropVariant { public ushort vt, r1, r2, r3; public IntPtr p1, p2; }
+  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore {
+    int GetCount(out uint cProps);
+    int GetAt(uint iProp, out PropertyKey pkey);
+    int GetValue(ref PropertyKey key, out PropVariant pv);
+    int SetValue(ref PropertyKey key, ref PropVariant pv);
+    int Commit();
+  }
+  [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant pvar);
+  public static void SetAumid(string lnkPath, string aumid) {
+    var link = new ShellLink();
+    var file = (IPersistFile)link;
+    file.Load(lnkPath, 2);
+    var store = (IPropertyStore)link;
+    var key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+    var pv = new PropVariant { vt = 31, p1 = Marshal.StringToCoTaskMemUni(aumid) };
+    try { store.SetValue(ref key, ref pv); store.Commit(); file.Save(lnkPath, true); }
+    finally { PropVariantClear(ref pv); }
+  }
+}
+"@
+  try { Add-Type -TypeDefinition $aumidCode -Language CSharp -ErrorAction SilentlyContinue } catch {}
   $ws = New-Object -ComObject WScript.Shell
   $shortcutPaths = @(
     (Join-Path ([Environment]::GetFolderPath('Desktop')) '榫合 Tenmor.lnk'),
@@ -198,8 +238,9 @@ if (-not $NoShortcuts -and (Test-Path -LiteralPath $installedExe)) {
     $sc.IconLocation = "$installedExe,0"
     $sc.Description = '榫合 Tenmor · Agent 协作室 — Where Agents Work Together'
     $sc.Save()
+    try { [TenmorShortcutAumid]::SetAumid($lp, 'Tenmor.AgentCollab.Desktop') } catch {}
   }
-  Write-Ok '已创建桌面与开始菜单快捷方式「榫合 Tenmor」'
+  Write-Ok '已创建桌面与开始菜单快捷方式「榫合 Tenmor」（已绑定统一 AppUserModel.ID）'
 }
 
 Write-Host ''

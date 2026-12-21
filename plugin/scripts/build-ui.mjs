@@ -3,10 +3,19 @@ import path from 'node:path';
 import * as esbuild from 'esbuild';
 const plugin=path.resolve(import.meta.dirname,'..'),root=path.dirname(plugin);
 const shared=path.join(root,'shared','ui'),web=path.join(root,'studio','web');
+const svgBase64Plugin={
+  name:'svg-base64',
+  setup(build){
+    build.onLoad({filter:/\.svg$/},async args=>{
+      const b64=fs.readFileSync(args.path).toString('base64');
+      return {contents:`export default "data:image/svg+xml;base64,${b64}";`,loader:'js'};
+    });
+  }
+};
 for(const name of ['plugin','desktop']) {
   const entry=name==='plugin'?path.join(plugin,'ui','app.js'):path.join(shared,'desktop.js');
   const build=await esbuild.build({entryPoints:[entry],bundle:true,format:'esm',minify:true,write:false,platform:'browser',target:'es2022',charset:'utf8',
-    loader:{'.png':'dataurl','.svg':'dataurl'},nodePaths:[path.join(plugin,'node_modules')],legalComments:'inline'});
+    loader:{'.png':'dataurl'},plugins:[svgBase64Plugin],nodePaths:[path.join(plugin,'node_modules')],legalComments:'inline'});
   const js=build.outputFiles[0].text;
   const css=['base','chat','panels','mobile','reading'].map(k=>fs.readFileSync(path.join(shared,k+'.css'),'utf8')).join('\n');
   const pluginMode=name==='plugin';

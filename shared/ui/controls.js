@@ -1,29 +1,45 @@
 import {act,avatar,h,checked,I,B} from './kit.js';
-import {modes,strategies,capability} from '../policy.mjs';
+import {modes,approvals,permissionPresets,strategies,capability,effectiveApproval,currentPreset} from '../policy.mjs';
 export const scope=s=>s.thread?.permission_mode||s.config.permission_mode||'workspace-write';
+export const approvalScope=s=>s.thread?.approval_policy||s.config.approval_policy||'ask';
 export const strategy=s=>s.thread?.strategy||s.config.strategy||'auto';
 const nameOf=(list,k)=>list.find(([id])=>id===k)?.[1]||'';
 export function modeControl(s){
- const mode=scope(s);
- const denied=s.lead&&!capability(s.lead,mode,s.conn(s.lead)).allowed;
- return B('permission',denied?'TriangleAlert':'ShieldCheck','执行权限','','compact perms'+(denied?' warn':''),nameOf(modes,mode));
+ const mode=scope(s),ap=approvalScope(s);
+ const preset=currentPreset(mode,ap);
+ const leadAp=effectiveApproval(s.lead,s.thread,s.config);
+ const denied=s.lead&&!capability(s.lead,mode,s.conn(s.lead),leadAp).allowed;
+ const overrides=s.members.filter(p=>p.kind!=='api'&&p.approval_policy&&p.approval_policy!=='inherit').length;
+ const labelText=preset.label+(overrides?` · ${overrides} 定制`:'');
+ const warnCls=denied?' warn':ap==='full-auto'&&mode!=='read-only'?' warn-soft':'';
+ return B('permission',denied?'TriangleAlert':ap==='full-auto'?'Shield':'ShieldCheck','统一权限与各成员设置','','compact perms'+warnCls,labelText);
 }
 export function permissionMenu(s){
- const mode=scope(s);
- return `<h5>本次会话权限</h5>${modes.map(([id,title,note])=>{
-    const members=s.members.map(p=>({p,access:capability(p,id,s.conn(p))}));
+ const mode=scope(s),ap=approvalScope(s);
+ const activePreset=currentPreset(mode,ap);
+ return `<h5>统一权限预设（作用于全部 Agent）</h5>${permissionPresets.map(pr=>{
+    const members=s.members.map(p=>({p,access:capability(p,pr.mode,s.conn(p),pr.approval)}));
     const unavailable=members.filter(({access})=>!access.allowed);
     const supported=members.filter(({access,p})=>access.allowed&&p.kind!=='api');
-    const detail=unavailable.length?'暂停 · '+unavailable.map(({p})=>p.name).join('、'):'';
+    const detail=unavailable.length?'暂不支持 · '+unavailable.map(({p})=>p.name).join('、'):'';
     const disabled=s.members.length&&!supported.length;
-    const brief=id==='worktree'?'为符合条件的成员隔离 Git 工作区':id==='read-only'?'禁用写入，只派给可强制执行的成员':'由成员控制工具、工作区和审批';
-    return `<button type="button" title="${h(note)}" class="row permission-row" ${act('set-permission',id)} ${disabled?'disabled':''}><div class="grow"><b>${title}</b><small>${brief}</small>${detail?'<small class="blocked-note">'+h(detail)+'</small>':''}</div>${checked(id===mode)}</button>`;
- }).join('')}${s.members.length?'<hr><h5>当前成员 · '+h(nameOf(modes,mode))+'</h5>':''}
- ${s.members.map(p=>{
-    const c=s.conn(p),a=capability(p,mode,c);
-    return `<div class="capability">${avatar(p.kind,18)}<div class="grow"><b>${h(p.name)}${p===s.lead?' · 主 Agent':''}</b><small class="${a.allowed?'':'blocked-note'}">${h(a.note)}</small></div></div>`;
+    const isCur=activePreset.id===pr.id;
+    return `<button type="button" title="${h(pr.brief)}" class="row permission-row" ${act('set-permission-preset',pr.id)} ${disabled?'disabled':''}><div class="grow"><b>${h(pr.label)}</b><small>${h(pr.brief)}</small>${detail?'<small class="blocked-note">'+h(detail)+'</small>':''}</div>${checked(isCur)}</button>`;
  }).join('')}
- ${s.busy?'<p class="hint">调整从下一轮开始生效</p>':''}`;
+ ${s.members.length?'<hr><h5>各成员权限与单独设置</h5>':''}
+ ${s.members.map(p=>{
+    const c=s.conn(p),effAp=effectiveApproval(p,s.thread,s.config),a=capability(p,mode,c,effAp);
+    const canOverride=p.kind!=='api'&&!(p.kind==='antigravity'&&(p.driver==='desktop'||(!p.driver&&c?.transport==='desktop')));
+    const curVal=p.approval_policy||'inherit';
+    return `<div class="capability">${avatar(p.kind,18)}<div class="grow">
+      <div class="cap-head"><b>${h(p.name)}${p===s.lead?' · 主':''}</b>
+      ${canOverride?`<select class="member-perm-select" data-member-approval="${h(p.id)}" aria-label="${h(p.name)} 审批策略">
+        <option value="inherit" ${curVal==='inherit'?'selected':''}>跟随统一（${h(nameOf(approvals,ap))}）</option>
+        ${approvals.map(([k,n])=>`<option value="${h(k)}" ${curVal===k?'selected':''}>${h(n)}</option>`).join('')}
+      </select>`:''}</div>
+      <small class="${a.allowed?'':'blocked-note'}">${h(a.note)}</small></div></div>`;
+ }).join('')}
+ ${s.busy?'<p class="hint">修改从下一轮或下次权限请求生效</p>':''}`;
 }
 export function strategyButton(s){
  const mode=strategy(s);
@@ -65,6 +81,6 @@ export function usageNote(a,expand=false,tasks=[]){
 export function routeWarning(s,tag){
  const p=tag||s.lead;
  if(!p)return '';
- const a=capability(p,scope(s),s.conn(p));
+ const a=capability(p,scope(s),s.conn(p),effectiveApproval(p,s.thread,s.config));
  return !a.allowed?`<button class="warn" ${act('permission')}>${I('TriangleAlert',13)} ${h(p.name)} · ${h(a.note)}</button>`:'';
 }

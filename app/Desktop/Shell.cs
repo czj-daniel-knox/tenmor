@@ -19,6 +19,92 @@ internal sealed class Shell: Form {
     bool ready,quitting,loading,maximized;
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr hwnd,int key,ref int value,int size);
+    [DllImport("shell32.dll")]static extern int SHGetPropertyStoreForWindow(IntPtr hwnd,ref Guid riid,out IPropertyStore ppv);
+    [DllImport("ole32.dll")]static extern int PropVariantClear(ref PropVariant pvar);
+    [StructLayout(LayoutKind.Sequential,Pack=4)]
+    struct PropertyKey { public Guid fmtid; public uint pid; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropVariant { public ushort vt,r1,r2,r3; public IntPtr p1,p2; }
+    [ComImport,Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore {
+        int GetCount(out uint count);
+        int GetAt(uint index,out PropertyKey key);
+        int GetValue(ref PropertyKey key,out PropVariant pv);
+        int SetValue(ref PropertyKey key,ref PropVariant pv);
+        int Commit();
+    }
+    [ComImport,Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class NativeFileOpenDialog {}
+    [ComImport,Guid("d57c7288-d4ad-4768-be02-9d969532d960"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFileOpenDialog {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes(uint c,IntPtr rg); void SetFileTypeIndex(uint i); void GetFileTypeIndex(out uint pi);
+        void Advise(IntPtr p,out uint c); void Unadvise(uint c);
+        void SetOptions(uint fos); void GetOptions(out uint pfos);
+        void SetDefaultFolder(IShellItem psi); void SetFolder(IShellItem psi); void GetFolder(out IShellItem ppsi);
+        void GetCurrentSelection(out IShellItem ppsi);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+        void GetResult(out IShellItem ppsi); void AddPlace(IShellItem psi,int alignment);
+        void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
+        void Close(int hr); void SetClientGuid(ref Guid guid); void ClearClientData(); void SetFilter(IntPtr pFilter);
+        void GetResults(out IShellItemArray ppenum); void GetSelectedItems(out IShellItemArray ppsai);
+    }
+    [ComImport,Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem {
+        void BindToHandler(IntPtr pbc,ref Guid bhid,ref Guid riid,out IntPtr ppv);
+        void GetParent(out IShellItem ppsi);
+        void GetDisplayName(uint sigdnName,[MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+        void GetAttributes(uint sfgaoMask,out uint psfgaoAttribs);
+        void Compare(IShellItem psi,uint hint,out int piOrder);
+    }
+    [ComImport,Guid("b63ea76d-1f85-456f-a19c-48159efa858b"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemArray {
+        void BindToHandler(IntPtr pbc,ref Guid rbhid,ref Guid riid,out IntPtr ppvOut);
+        void GetPropertyStore(int Flags,ref Guid riid,out IntPtr ppv);
+        void GetPropertyDescriptionList(IntPtr keyType,ref Guid riid,out IntPtr ppv);
+        void GetAttributes(int dwAttribFlags,uint sfgaoMask,out uint psfgaoAttribs);
+        void GetCount(out uint pdwNumItems);
+        void GetItemAt(uint dwIndex,out IShellItem ppsi);
+        void EnumItems(out IntPtr ppenumShellItems);
+    }
+    static string[] PickFoldersNative(IntPtr owner,string title,bool multi) {
+        var dlg=(IFileOpenDialog)new NativeFileOpenDialog();
+        uint opts=0x20u|0x40u|0x800u|(multi?0x200u:0u);
+        dlg.SetOptions(opts);
+        if(!string.IsNullOrEmpty(title)) dlg.SetTitle(title);
+        if(dlg.Show(owner)!=0) return Array.Empty<string>();
+        var list=new List<string>();
+        dlg.GetResults(out var arr);
+        arr.GetCount(out var count);
+        for(uint i=0;i<count;i++) {
+            arr.GetItemAt(i,out var item);
+            item.GetDisplayName(0x80058000u,out var p);
+            if(!string.IsNullOrEmpty(p)) list.Add(p);
+        }
+        return list.ToArray();
+    }
+    static void SetWindowProp(IPropertyStore store,uint pid,string value) {
+        var key=new PropertyKey{fmtid=new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),pid=pid};
+        var pv=new PropVariant{vt=31,p1=Marshal.StringToCoTaskMemUni(value)};
+        try { store.SetValue(ref key,ref pv); } finally { PropVariantClear(ref pv); }
+    }
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        try {
+            var iid=new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            if(SHGetPropertyStoreForWindow(Handle,ref iid,out var store)==0 && store!=null) {
+                var exe=Environment.ProcessPath??Path.Combine(Program.Root,"AgentCollab.exe");
+                SetWindowProp(store,5,Program.Identity);
+                SetWindowProp(store,2,$"\"{exe}\"");
+                SetWindowProp(store,4,"榫合 | Tenmor");
+                SetWindowProp(store,3,$"{exe},0");
+                store.Commit();
+            }
+        } catch (Exception ex) { Program.Log("AUMID: "+ex.Message); }
+    }
     public Shell(Request initial){
         target=initial;
         Text="榫合 | Tenmor · Agent 协作室";Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
@@ -131,6 +217,23 @@ internal sealed class Shell: Form {
                         DwmSetWindowAttribute(Handle,20,ref dark,4);
                         break;
                     case "reconnect":await StartPage();break;
+                    case "pick-folders":{
+                        var id=msg.TryGetProperty("id",out var idProp)?idProp.GetString()??"":"";
+                        var multi=msg.TryGetProperty("multi",out var mProp)&&mProp.GetBoolean();
+                        var title=msg.TryGetProperty("title",out var tProp)?tProp.GetString()??"选择项目文件夹":"选择项目文件夹";
+                        var paths=PickFoldersNative(Handle,title,multi);
+                        view.PostWebMessageAsJson(JsonSerializer.Serialize(new{action="pick-result",id,paths}));
+                        break;
+                    }
+                    case "pick-files":{
+                        var id=msg.TryGetProperty("id",out var idProp)?idProp.GetString()??"":"";
+                        var multi=!msg.TryGetProperty("multi",out var mProp)||mProp.GetBoolean();
+                        var title=msg.TryGetProperty("title",out var tProp)?tProp.GetString()??"选择本地文件":"选择本地文件";
+                        using var dlg=new OpenFileDialog{Title=title,Multiselect=multi,CheckFileExists=true,DereferenceLinks=true};
+                        var paths=dlg.ShowDialog(this)==DialogResult.OK?dlg.FileNames:Array.Empty<string>();
+                        view.PostWebMessageAsJson(JsonSerializer.Serialize(new{action="pick-result",id,paths}));
+                        break;
+                    }
                 }
             }catch(Exception ex){Program.Log(ex.Message);}
         };

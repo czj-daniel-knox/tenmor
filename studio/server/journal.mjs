@@ -2,6 +2,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { read, write, append, lines, validId, uid, now, check } from '../../shared/io.mjs';
 
+function compactRequest(req) {
+  if (!req || typeof req !== 'object') return undefined;
+  return {
+    id: req.id || '',
+    type: req.type || '',
+    title: req.title || '',
+    detail: req.detail ? String(req.detail).slice(0, 1200) : '',
+    command: req.command ? String(req.command).slice(0, 2000) : '',
+    impact: req.impact || '',
+    options: Array.isArray(req.options) ? req.options.slice(0, 8) : undefined,
+    service: req.service || '',
+    model: req.model || '',
+    text: req.text ? String(req.text).slice(0, 2000) : undefined,
+    wanted: Array.isArray(req.wanted) ? req.wanted : undefined,
+    available: Array.isArray(req.available) ? req.available : undefined,
+    preselected: Array.isArray(req.preselected) ? req.preselected : undefined,
+    includeContext: req.includeContext === true,
+    canRemember: Boolean(req.canRemember && req.scopeKey),
+    scopeKey: req.scopeKey || '',
+  };
+}
+
 export function brief(task) {
   const {
     id, run_id, member_id, name, kind, model, effort, actualModel, actualEffort,
@@ -18,6 +40,7 @@ export function brief(task) {
     worktree_id: task.worktree_id || '',
     attention: task.request?.type || '',
     requestTitle: task.request?.title || '',
+    request: status === 'attention' ? compactRequest(task.request) : undefined,
     error: task.error?.slice(0, 200),
     recoverable: Boolean(task.recoverable),
     issuesCount: task.issues?.length || 0,
@@ -277,6 +300,7 @@ export class Journal {
             task_title: task.title,
             status: task.status,
             attention: task.attention || '',
+            request: task.status === 'attention' ? task.request : undefined,
             detail: task.requestTitle || task.error || task.step || '',
             updated_at: task.updated_at || latest.updated_at,
           });
