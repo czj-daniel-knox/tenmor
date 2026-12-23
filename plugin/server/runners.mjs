@@ -3,6 +3,7 @@ import {codexMcpDisableCliArgs,managedWorkerEnv} from '../../adapters/mcp-guard.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 
 // 双向调度执行器：封装本机 Codex CLI 流式调用、桌面端会话联动与 Antigravity 本地唤醒
@@ -526,7 +527,7 @@ export async function runCodexTask(opts) {
   const bin = findCodexBinary();
   const tmpSummary = path.join(
     os.tmpdir(),
-    `agent-collab-codex-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.md`,
+    `agent-collab-codex-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}.md`,
   );
 
   const args = buildCodexExecArgs({ ...opts, outputFile: tmpSummary, useStdin: true });

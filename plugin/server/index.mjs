@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -773,7 +774,7 @@ registerAppTool(
       .filter(Boolean)
       .join('\n\n');
 
-    const jobId = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const jobId = `job-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
     const jobEntry = registerAsyncJob({
       job_id: jobId,
       thread_id: thread.thread_id,

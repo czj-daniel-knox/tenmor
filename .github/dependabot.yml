@@ -1,19 +1,20 @@
 version: 2
 updates:
+  # 仅由仓库原生 Dependabot Security Updates 处理真实安全漏洞，禁用日常破坏性大版本自动 PR
   - package-ecosystem: "npm"
     directory: "/plugin"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "nuget"
     directory: "/app/Desktop"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
