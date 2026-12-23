@@ -40,6 +40,59 @@ export function projectFile(workspace,relative) {
   return resolveInside(workspace,relative);
 }
 
+const SEARCH_SKIP_DIRS=new Set(['.git','node_modules','dist','build','bin','obj','cache','.next','.venv','__pycache__','temp','logs','data']);
+
+function searchRelativeMatches(roots, rawRel, { maxDepth = 6, maxEntries = 4000, maxMatches = 12 } = {}) {
+  const target = String(rawRel || '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+  if (!target || path.isAbsolute(target) || target.split('/').includes('..')) return [];
+  const suffix = '/' + target;
+  const matches = [];
+  const seen = new Set();
+  let scanned = 0;
+
+  for (const ws of roots) {
+    if (!ws || !fs.existsSync(ws)) continue;
+    let realBase;
+    try { realBase = fs.realpathSync.native(ws); } catch { continue; }
+    const baseLower = realBase.toLowerCase();
+
+    const walk = (dir, relDir, depth) => {
+      if (depth > maxDepth || scanned >= maxEntries || matches.length >= maxMatches) return;
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const ent of entries) {
+        if (scanned >= maxEntries || matches.length >= maxMatches) break;
+        scanned += 1;
+        if (ent.name.startsWith('.') && ent.name.toLowerCase() === '.git') continue;
+        const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
+        const childAbs = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (SEARCH_SKIP_DIRS.has(ent.name.toLowerCase())) continue;
+          // 跳过指向项目外的符号链接目录
+          if (ent.isSymbolicLink()) continue;
+          walk(childAbs, childRel, depth + 1);
+        } else if (ent.isFile()) {
+          const norm = childRel.toLowerCase();
+          if (norm === target || norm.endsWith(suffix)) {
+            try {
+              const realFile = fs.realpathSync.native(childAbs);
+              const relCheck = path.relative(realBase, realFile);
+              if (relCheck === '..' || relCheck.startsWith('..' + path.sep) || path.isAbsolute(relCheck)) continue;
+              const dedupKey = realFile.toLowerCase();
+              if (seen.has(dedupKey)) continue;
+              seen.add(dedupKey);
+              const stat = fs.statSync(realFile);
+              matches.push({ root: ws, relative: childRel, file: realFile, name: ent.name, bytes: stat.size });
+            } catch {}
+          }
+        }
+      }
+    };
+    walk(realBase, '', 0);
+  }
+  return matches;
+}
+
 export function previewReference(workspaceOrList,raw,{allowExternal=false,extraAllowedDirs=[],full=false}={}) {
   const item=check(localReference(raw),'仅支持本项目内的文件链接');
   const roots=Array.isArray(workspaceOrList)?workspaceOrList.filter(Boolean):[workspaceOrList].filter(Boolean);
@@ -49,6 +102,21 @@ export function previewReference(workspaceOrList,raw,{allowExternal=false,extraA
     const rel=path.isAbsolute(item.path)?path.relative(ws,item.path):item.path;
     if(!rel.startsWith('..')&&!path.isAbsolute(rel)) {
       try { file=resolveInside(ws,rel); matchedRoot=ws; relative=rel; scope='project'; break; } catch {}
+    }
+  }
+  // 当链接为相对路径或裸文件名（如 journal.mjs）且项目根目录直查未命中时，在当前项目子目录内安全反查
+  if(!file && !path.isAbsolute(item.path)) {
+    const found=searchRelativeMatches(roots,item.path);
+    if(found.length===1) {
+      file=resolveInside(found[0].root,found[0].relative);
+      matchedRoot=found[0].root;
+      relative=found[0].relative;
+      scope='project';
+    } else if(found.length>1) {
+      throw Object.assign(new Error(`在项目中找到 ${found.length} 个同名文件，请选择要查看的文件`),{
+        status:409,code:'ambiguous_file',
+        meta:{query:item.path,line:item.line,candidates:found.map(m=>({relative:m.relative,root:m.root,name:m.name,bytes:m.bytes}))}
+      });
     }
   }
   if(!file) {
@@ -76,7 +144,7 @@ export function previewReference(workspaceOrList,raw,{allowExternal=false,extraA
       file=real;matchedRoot=path.dirname(real);relative=real;scope='external';
     }
   }
-  check(file,'链接指向项目之外，未读取');
+  check(file, path.isAbsolute(item.path) ? '链接指向项目之外，未读取' : `在当前项目中未找到文件：${item.path}`, path.isAbsolute(item.path) ? 403 : 404);
   if(BLOCKED_PREVIEW_EXT.test(file))throw new Error('此类文件不可作为预览打开');
   const extension=path.extname(file).toLowerCase();
   const stat=fs.statSync(file);

@@ -181,11 +181,16 @@ export function mountPanels(s) {
    }catch(err){
      if(s.id!==id||s.panel!=='viewer')return;
      if(err?.code==='external_file'&&err.meta) {
-       s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:err.meta,error:''};
+       s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:err.meta,ambiguous:null,error:''};
        s.drawPanel(true);
        return;
      }
-     s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:null,error:err?.message||'无法读取该文件'};
+     if(err?.code==='ambiguous_file'&&err.meta) {
+       s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:err.meta,error:''};
+       s.drawPanel(true);
+       return;
+     }
+     s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:null,error:err?.message||'无法读取该文件'};
      s.drawPanel(true);
    }
  };

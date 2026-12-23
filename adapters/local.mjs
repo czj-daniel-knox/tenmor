@@ -168,7 +168,7 @@ export function parseAntigravityUsageStdout(stdout) {
           const minutes = win === 'weekly' ? 10080 : win === '5h' ? 300 : (Number(b.windowDurationMins || 0) || 0);
           const resetMs = b.reset_time ? Date.parse(String(b.reset_time)) : NaN;
           const resets = Number.isFinite(resetMs) && resetMs > 0 ? Math.floor(resetMs / 1000) : undefined;
-          const winLabel = String(b.name || '').trim();
+          const winLabel = win === '5h' ? '5 小时窗口' : win === 'weekly' ? '每周窗口' : String(b.name || '').trim();
           const label = enabled.length > 1 && winLabel ? `${groupName} · ${winLabel}` : groupName;
           slots.push({
             provider: 'antigravity',
@@ -248,8 +248,9 @@ export async function readAntigravityUsageDetail({ cwd = ROOT, bin: customBin = 
     return { status: 'unsupported', source: 'Antigravity CLI', buckets: [], error: '', note: `agy 版本（${version || '未知'}）过低，需升级至 1.1.11+ 才支持免扣费额度查询` };
   }
 
+  // 注意：agy >= 1.5.22 的 `usage` 子命令不接受根级 `--disable-telemetry` 参数
   const args = compareSemver(version, '1.5.22') >= 0
-    ? ['usage', '--output-format', 'json', ...agyFlags]
+    ? ['usage', '--output-format', 'json']
     : ['-p', '/usage', '--output-format', 'json', '--print-timeout', '20s', ...agyFlags];
 
   try {

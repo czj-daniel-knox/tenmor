@@ -124,6 +124,14 @@ export function fileViewer(s) {
      </div>
    </div></div>`;
  }
+ if(v.ambiguous) {
+   const amb=v.ambiguous;
+   return `<div class="panel-pad"><div class="ext-guard">
+     <div class="ext-guard-head">${I('FolderOpen',18,'accent')}<strong>找到多处同名文件：${h(amb.query)}</strong></div>
+     <p class="hint">请选择你要在侧边栏预览的具体文件：</p>
+     <div class="wb-list">${(amb.candidates||[]).map(c=>row('open-ref','FileCode',c.relative,amb.line>1?`${c.relative}:${amb.line}`:c.relative,'<small>'+bytes(c.bytes)+'</small>')).join('')}</div>
+   </div></div>`;
+ }
  if(v.error) return `<div class="panel-pad"><div class="notice">${h(v.error)}</div></div>`;
  const info=v.info;
  if(!info) return empty('FileText','无法读取该文件');

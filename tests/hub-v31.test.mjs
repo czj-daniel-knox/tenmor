@@ -613,3 +613,32 @@ test('HUB-24: 交付证明严格区分等待执行(queued)与进行中(running)'
   assert.ok(ev.unverified_items.includes('Codex · 补充测试（等待执行）'));
   assert.ok(!ev.unverified_items.includes('Codex · 补充测试（进行中）'));
 });
+
+test('HUB-25: 裸文件名与尾部路径自动在项目子目录解析，多同名返回候选，缺失文件不误报项目之外', async () => {
+  const { previewReference } = await import('../studio/server/desktop.mjs');
+  const root = mkDir('hub-ref-search-');
+  fs.mkdirSync(path.join(root, 'studio', 'server'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'plugin', 'server'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'studio', 'server', 'journal.mjs'), 'export const ok = 1;\n');
+  fs.writeFileSync(path.join(root, 'studio', 'server', 'index.mjs'), 'export const a = 1;\n');
+  fs.writeFileSync(path.join(root, 'plugin', 'server', 'index.mjs'), 'export const b = 2;\n');
+
+  // 唯一子目录裸文件名直接命中
+  const single = previewReference(root, 'journal.mjs:1');
+  assert.equal(single.relative, 'studio/server/journal.mjs');
+  assert.match(single.text, /export const ok = 1/);
+
+  // 尾部路径也精确命中
+  const suffix = previewReference(root, 'plugin/server/index.mjs');
+  assert.equal(suffix.relative, 'plugin/server/index.mjs');
+
+  // 多处同名文件返回 ambiguous_file 候选而不是误报项目之外
+  assert.throws(() => previewReference(root, 'index.mjs'), (err) => {
+    assert.equal(err.code, 'ambiguous_file');
+    assert.equal(err.meta.candidates.length, 2);
+    return true;
+  });
+
+  // 确实不存在的相对文件提示未找到，不误报项目之外
+  assert.throws(() => previewReference(root, 'not-exists-file.mjs'), /未找到文件/);
+});
