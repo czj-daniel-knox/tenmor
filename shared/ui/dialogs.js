@@ -16,6 +16,7 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
  s.closeAll=()=>{s.closeMenu();extra.replaceChildren();s.extraDialog='';s.closeDialog();};
  s.dialog=(name,title,body,opt={})=>{
    s.closeMenu();
+   if(!opt.keep)$('#toast')?.classList.remove('show');
    const box=opt.extra?extra:layer;
    if(!s.modal)s.returnFocus=document.activeElement;
    if(opt.extra)s.extraDialog=name;
@@ -374,8 +375,8 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
       `<p class="hint">选择一套结构化协作模板并输入本次主题，一键填入多 Agent 分工与验收指令。</p>
       <label>本次任务主题（可选）${textInput('pb-topic','如：撰写 2026 Q4 行业分析报告 / 制作 60 秒产品介绍视频')}</label>
       <div style="margin-top:10px">${list.map(pb=>`<div class="pb-card">
-        <div class="pb-card-head"><strong>${h(pb.name)}</strong><span class="grow"></span>${!pb.builtin?B('pb-del','Trash2','删除剧本',pb.id,'tiny','',13):''}${B('pb-use','ArrowUp','套用剧本',pb.id,'primary compact','填入输入框',13)}</div>
-        <p>${h(pb.description||'')}</p>
+        <div class="pb-card-head"><strong>${h(pb.name)}</strong><span class="grow"></span>${!pb.builtin?B('pb-del','Trash2','删除剧本',pb.id,'tiny','',13):''}${B('pb-use','ArrowUp','套用此剧本到输入框',pb.id,'outline compact','套用剧本',13)}</div>
+        ${pb.description&&!pb.description.includes('→')?`<p>${h(pb.description)}</p>`:''}
         <div class="pb-steps-mini">${(pb.steps||[]).map((st,i)=>`<span>${i+1}. ${h(st.title)}</span>`).join('')}</div>
       </div>`).join('')}</div>`,
       {focus:'#pb-topic'});

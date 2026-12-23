@@ -576,3 +576,40 @@ test('HUB-22: agy 版本探测先于额度查询，异常退出仍触发后续�
   await probe('test-legacy');
   assert.deepEqual(calls.at(-1).slice(0, 2), ['-p', '/usage']);
 });
+
+test('HUB-23: 恢复历史版本前自动备份未登记的外部修改，绝不覆盖丢失', async t => {
+  const { svc } = await bootService(t);
+  const workspace = mkDir('hub-restore-guard-');
+  const file = path.join(workspace, 'doc.md');
+  fs.writeFileSync(file, '版本一初始内容');
+  const { thread_id: id } = await svc.invoke('create', { workspace });
+  const r1 = await svc.invoke('artifacts.register', { id, relative: 'doc.md', snapshot: true });
+  const v1 = r1.artifact.versions[0];
+  fs.writeFileSync(file, '版本二正式内容');
+  await svc.invoke('artifacts.register', { id, relative: 'doc.md', snapshot: true });
+  // 模拟用户在 VS Code 中保存了尚未在 Tenmor 中刷新的修改
+  fs.writeFileSync(file, '用户在 VS Code 刚写好的珍贵未登记修改');
+  const restored = await svc.invoke('artifacts.restore', { id, artifact_id: r1.artifact.id, version_id: v1.version_id });
+  assert.equal(fs.readFileSync(file, 'utf8'), '版本一初始内容');
+  assert.ok(restored.backed_up_version, '必须先自动备份未登记修改为独立快照版本');
+  assert.equal(restored.backed_up_version.storage, 'snapshot');
+  // 可随时再恢复回那份未登记修改
+  await svc.invoke('artifacts.restore', { id, artifact_id: r1.artifact.id, version_id: restored.backed_up_version.version_id });
+  assert.equal(fs.readFileSync(file, 'utf8'), '用户在 VS Code 刚写好的珍贵未登记修改');
+});
+
+test('HUB-24: 交付证明严格区分等待执行(queued)与进行中(running)', async () => {
+  const { buildEvidence } = await import('../studio/server/journal.mjs');
+  const ev = buildEvidence({
+    id: 'run-q',
+    status: 'running',
+    tasks: [
+      { id: 't1', phase: 'work', name: 'Antigravity', title: '梳理需求', status: 'completed' },
+      { id: 't2', phase: 'work', name: 'Codex', title: '修复逻辑', status: 'running' },
+      { id: 't3', phase: 'work', name: 'Codex', title: '补充测试', status: 'queued' },
+    ],
+  });
+  assert.ok(ev.unverified_items.includes('Codex · 修复逻辑（进行中）'));
+  assert.ok(ev.unverified_items.includes('Codex · 补充测试（等待执行）'));
+  assert.ok(!ev.unverified_items.includes('Codex · 补充测试（进行中）'));
+});

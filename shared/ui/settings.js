@@ -62,8 +62,9 @@ export function usage(s) {
          const pct=Math.max(0,Math.min(100,Math.round(100-x.used)));
          const period=x.label||(x.minutes===10080?'每周窗口':x.minutes>=60?(x.minutes/60)+' 小时窗口':x.minutes?x.minutes+' 分钟窗口':'配额窗口');
          const fillCls=pct<=8?'danger':pct<=20?'warn':'';
+         const pctText=pct<=8?`将用尽 · 剩余 ${pct}%`:pct<=20?`偏低 · 剩余 ${pct}%`:`剩余 ${pct}%`;
          return `<div class="quota-bar-row">
-           <div class="quota-bar-top"><span class="clip">${h(period)}</span><strong class="${pct<=20?'low':''}">${pct}%</strong></div>
+           <div class="quota-bar-top"><span class="clip">${h(period)}</span><strong class="${pct<=20?'low':''}">${h(pctText)}</strong></div>
            <div class="quota-track"><div class="quota-fill ${fillCls}" style="width:${pct}%"></div></div>
            <small class="muted">${h(resetCountdown(x.resets)||'实时订阅配额')}</small>
          </div>`;

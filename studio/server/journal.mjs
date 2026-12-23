@@ -82,6 +82,8 @@ export function buildEvidence(run) {
     } else if (['failed', 'quota', 'cancelled', 'declined', 'paused'].includes(t.status)) {
       failed += 1;
       unverified.push(`${t.name} · ${t.title}（${t.status}）`);
+    } else if (t.status === 'queued') {
+      unverified.push(`${t.name} · ${t.title}（等待执行）`);
     } else {
       unverified.push(`${t.name} · ${t.title}（进行中）`);
     }

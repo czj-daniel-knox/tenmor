@@ -330,19 +330,53 @@ export function mountPanels(s) {
   'wb-filter':f=>{if(!s.workbench)s.workbench={};s.workbench.filter=f;s.drawPanel(true);},
   'wb-refresh':async()=>{
     const wb=s.workbench,p=wb?.preview,version=++previewVersion;
+    const prevVerId=p?.artifact?.current_version_id||'';
+    const ref=await s.api('artifacts.refresh',{id:s.id}).catch(()=>({changed:[]}));
     await s.loadWorkbench();
     if(wb!==s.workbench||version!==previewVersion)return;
+    const changedCount=ref?.changed?.length||0;
     if(p) {
       const updated=await s.api('artifacts.preview',{id:s.id,relative:p.relative,root:p.root||''});
       if(wb!==s.workbench||version!==previewVersion)return;
       wb.preview=updated;
+      const curVer=updated.artifact?.versions?.at(-1);
+      const isFileChanged=updated.artifact?.current_version_id&&updated.artifact.current_version_id!==prevVerId;
+      wb.syncMsg=isFileChanged
+        ? {changed:true,text:`检测到外部保存，已同步生成 v${curVer?.version_no||''}（${shortTime(curVer?.created_at)}）`}
+        : {changed:false,text:`已检查外部修改（${shortTime(new Date().toISOString())}），当前内容无变化`};
       s.drawPanel(true);
+      s.notice(isFileChanged?`已同步外部修改并生成 v${curVer?.version_no||''}`:'已检查，未检测到新的外部修改');
+      return;
     }
-    s.notice('已刷新产物与外部编辑状态');
+    s.notice(changedCount?`检测到 ${changedCount} 项外部编辑并已生成新版本`:'已刷新，未检测到新的外部修改');
   },
   'wb-wide':()=>{s.wbWide=!s.wbWide;s.layout();s.drawPanel(true);},
-  'wb-back':()=>{previewVersion++;if(s.workbench){s.workbench.preview=null;s.wbAnnDraft={};}s.drawPanel(true);},
+  'wb-back':()=>{previewVersion++;if(s.workbench){s.workbench.preview=null;s.workbench.syncMsg=null;s.wbAnnDraft={};s.wbFocusAnn='';}s.drawPanel(true);},
   'wb-toggle-md':()=>{s.wbMdRender=s.wbMdRender===false;s.drawPanel(true);},
+  'wb-toggle-marks':()=>{s.wbHideMarks=!s.wbHideMarks;s.drawPanel(true);},
+  'wb-focus-ann':annId=>{
+    s.wbFocusAnn=s.wbFocusAnn===annId?'':annId;
+    s.drawPanel(true);
+    if(s.wbFocusAnn) $('[data-wb-ann="'+s.wbFocusAnn+'"]',body)?.scrollIntoView({block:'nearest',behavior:'smooth'});
+  },
+  'wb-seek':secStr=>{
+    const el=$('#wb-media-player',body);
+    const t=Math.max(0,Number(secStr)||0);
+    if(el) {
+      el.currentTime=Number.isFinite(el.duration)&&el.duration>0?Math.min(t,el.duration):t;
+      el.play?.().catch(()=>{});
+    }
+  },
+  'wb-csv-cell':(ref,_el,e)=>{
+    if(!s.wbAnnDraft)s.wbAnnDraft={};
+    if(e?.shiftKey&&s.wbCsvAnchor&&s.wbCsvAnchor!==ref) {
+      s.wbAnnDraft.range=`${s.wbCsvAnchor}:${ref}`;
+    } else {
+      s.wbCsvAnchor=ref;
+      s.wbAnnDraft.range=ref;
+    }
+    s.drawPanel(true);
+  },
   'wb-preview':async raw=>{
     const info=JSON.parse(decodeURIComponent(raw));
     const wb=s.workbench,version=++previewVersion;
@@ -350,38 +384,52 @@ export function mountPanels(s) {
     if(wb!==s.workbench||version!==previewVersion||s.panel!=='files')return;
     s.workbench.subtab='files';
     s.workbench.preview=res;
-    s.wbAnnDraft={start_line:1,end_line:1,start_sec:0,end_sec:0,page:1,range:'A1:C5'};
+    s.workbench.syncMsg=null;
+    s.wbFocusAnn='';
+    s.wbCsvAnchor='';
+    s.wbAnnDraft={start_line:1,end_line:1,start_sec:0,end_sec:0,page:1,range:'',loc:''};
     s.drawPanel(true);
   },
   'wb-open-local':async()=>{
     const p=s.workbench?.preview;if(!p)return;
     const r=await s.api('tools.open',{id:s.id,relative:p.relative,root:p.root||''});
-    s.notice(`已调用 ${r.openedWith} 打开，保存后点刷新即可同步新版本`);
+    s.notice(`已调用 ${r.openedWith} 打开，保存后点「检测外部修改」同步新版本`);
   },
   'wb-quick-open':async raw=>{
     const info=JSON.parse(decodeURIComponent(raw));
     const r=await s.api('tools.open',{id:s.id,relative:info.relative,root:info.root||''});
     s.notice(`已调用 ${r.openedWith} 打开`);
   },
-  'wb-restore':async val=>{
-    const [artifact_id,version_id]=String(val).split('|');
+  'wb-restore':val=>{
+    const [artifact_id,version_id,verNo]=String(val).split('|');
     const wb=s.workbench;
-    await s.api('artifacts.restore',{id:s.id,artifact_id,version_id});
-    if(wb!==s.workbench)return;
-    await s.a['wb-refresh']();
-    s.notice('已恢复历史快照并登记为新版本');
+    s.confirm(
+      `恢复到历史版本${verNo?' v'+verNo:''}？`,
+      '系统将先自动检查并备份当前工作区文件（包含尚未登记的外部修改），再基于所选快照生成新版本。原有历史版本与批注全部保留。',
+      '确认恢复',
+      async()=>{
+        const res=await s.api('artifacts.restore',{id:s.id,artifact_id,version_id});
+        if(wb!==s.workbench)return;
+        await s.a['wb-refresh']();
+        s.notice(res?.backed_up_version?`已自动备份当前修改并恢复至 v${verNo||''}`:`已恢复历史快照并登记为新版本`);
+      }
+    );
   },
   'wb-mark-start':()=>{
     const el=$('#wb-media-player');
     if(!s.wbAnnDraft)s.wbAnnDraft={};
-    s.wbAnnDraft.start_sec=Number((el?.currentTime||0).toFixed(1));
+    const raw=Number((el?.currentTime||0).toFixed(1));
+    const maxD=Number.isFinite(el?.duration)&&el.duration>0?el.duration:Infinity;
+    s.wbAnnDraft.start_sec=Math.max(0,Math.min(raw,maxD));
     if((s.wbAnnDraft.end_sec||0)<s.wbAnnDraft.start_sec) s.wbAnnDraft.end_sec=s.wbAnnDraft.start_sec;
     updateTimeLabels();
   },
   'wb-mark-end':()=>{
     const el=$('#wb-media-player');
     if(!s.wbAnnDraft)s.wbAnnDraft={};
-    s.wbAnnDraft.end_sec=Number((el?.currentTime||0).toFixed(1));
+    const raw=Number((el?.currentTime||0).toFixed(1));
+    const maxD=Number.isFinite(el?.duration)&&el.duration>0?el.duration:Infinity;
+    s.wbAnnDraft.end_sec=Math.max(0,Math.min(raw,maxD));
     if(s.wbAnnDraft.end_sec<(s.wbAnnDraft.start_sec||0)) s.wbAnnDraft.start_sec=s.wbAnnDraft.end_sec;
     updateTimeLabels();
   },
@@ -391,12 +439,22 @@ export function mountPanels(s) {
     const comment=$('#wb-ann-text')?.value?.trim();
     if(!comment)return s.notice('请输入批注意见');
     const d=s.wbAnnDraft||{};
+    const isMdRendered=p.kind==='markdown'&&s.wbMdRender!==false;
     let anchor={type:'whole'};
-    if(p.kind==='audio'||p.kind==='video') anchor={type:'time-range',start_sec:Number(d.start_sec||0),end_sec:Number(d.end_sec||d.start_sec||0)};
+    if(p.kind==='audio'||p.kind==='video') {
+      const el=$('#wb-media-player');
+      const maxD=Number.isFinite(el?.duration)&&el.duration>0?el.duration:Infinity;
+      const startSec=Math.max(0,Math.min(Number(d.start_sec||0),maxD));
+      const endSec=Math.max(startSec,Math.min(Number(d.end_sec||startSec),maxD));
+      anchor={type:'time-range',start_sec:Number(startSec.toFixed(1)),end_sec:Number(endSec.toFixed(1))};
+    }
     else if(p.kind==='image'&&d.region?.w) anchor={type:'region',...d.region};
     else if(p.kind==='pdf') anchor={type:'page-region',page:Math.max(1,Number($('#wb-ann-page')?.value||1))};
-    else if(p.kind==='spreadsheet') anchor={type:'cell-range',range:String($('#wb-ann-cells')?.value||'A1').trim()};
-    else if(p.mode==='external') {
+    else if(p.kind==='spreadsheet') {
+      const rng=String($('#wb-ann-cells')?.value||'').trim();
+      anchor=rng?{type:'cell-range',range:rng}:{type:'whole',label:'整表批注'};
+    }
+    else if(p.mode==='external'||isMdRendered) {
       const loc=String($('#wb-ann-loc')?.value||'').trim().slice(0,80);
       anchor=loc?{type:'whole',label:loc}:{type:'whole'};
     }
@@ -414,7 +472,7 @@ export function mountPanels(s) {
     const annotations=await s.api('review.list',{id});
     if(id!==s.id||p!==s.workbench?.preview)return;
     s.room.annotations=annotations;
-    s.wbAnnDraft={start_line:1,end_line:1,start_sec:0,end_sec:0,page:1,range:'A1:C5'};
+    s.wbAnnDraft={start_line:1,end_line:1,start_sec:0,end_sec:0,page:1,range:'',loc:''};
     s.drawPanel(true);
     s.notice('已保存产物批注');
   },
@@ -467,6 +525,15 @@ export function mountPanels(s) {
   'wb-man-del':async idxStr=>{
     const i=Number(idxStr),items=(s.workbench?.manifest?.items||[]).filter((_,k)=>k!==i);
     await saveManifest(items,$('#wb-man-note')?.value??s.workbench.manifest.note);
+  },
+  'wb-man-upgrade':async idxStr=>{
+    const i=Number(idxStr),items=[...(s.workbench?.manifest?.items||[])];
+    const it=items[i];if(!it)return;
+    const art=(s.workbench?.registered||[]).find(a=>a.id===it.artifact_id);
+    const latest=art?.versions?.at(-1);if(!latest)return;
+    items[i]={...it,version_id:latest.version_id,version_no:latest.version_no};
+    await saveManifest(items,$('#wb-man-note')?.value??s.workbench.manifest.note);
+    s.notice(`已更新「${it.name}」至最新版本 v${latest.version_no}`);
   },
   'wb-man-dispatch':async()=>{
     const note=$('#wb-man-note')?.value||'';

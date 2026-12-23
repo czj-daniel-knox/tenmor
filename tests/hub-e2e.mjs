@@ -256,12 +256,17 @@ try {
   await page.fill('#wb-ann-text', '左侧接入枢纽卡片与中间协作层之间的箭头请加粗，并补充标注「统一权限门禁」。');
   await click(page, 'wb-ann-save');
   await page.locator('.wb-ann-item').filter({ hasText: '统一权限门禁' }).waitFor();
+  await page.locator('.wb-saved-region').first().waitFor();
   await shot(page, '03-workbench-image-region');
 
   // 4. 返回列表，预览 WAV 音频 + 验证 Range 206 流式加载 + 标注时间段批注
   await click(page, 'wb-back');
   await page.locator('.wb-file-main').filter({ hasText: '开场旁白.wav' }).click();
   await page.locator('audio#wb-media-player').waitFor();
+  await page.waitForFunction(() => {
+    const a = document.querySelector('#wb-media-player');
+    return a && Number.isFinite(a.duration) && a.duration > 0;
+  }).catch(() => {});
   const mediaSrc = await page.locator('audio#wb-media-player').getAttribute('src');
   assert.ok(mediaSrc && mediaSrc.includes('/api/media/') && !mediaSrc.includes(env.token), '媒体 URL 不得包含主服务 token');
   const rangeRes = await page.request.get(env.url + mediaSrc, { headers: { Range: 'bytes=0-1023' } });
@@ -294,10 +299,12 @@ try {
   assert.equal(await page.locator('.viewer-md [data-a="wb-restore"], .viewer-md #untrusted-action').count(), 0);
   await shot(page, '05a-workbench-markdown-versions');
 
-  // 5b. 预览 CSV 表格
+  // 5b. 预览 CSV 表格并测试点击单元格自动选区
   await click(page, 'wb-back');
   await page.locator('.wb-file-main').filter({ hasText: '季度指标.csv' }).click();
   await page.locator('.wb-csv table').waitFor();
+  await page.locator('.wb-csv .csv-cell-btn').nth(1).click();
+  assert.equal(await page.inputValue('#wb-ann-cells'), 'B2');
   await shot(page, '05b-workbench-csv');
 
   // 5c. 预览 Word 外部打开卡片（应默认显示 Microsoft Word 打开器）
@@ -334,6 +341,7 @@ try {
   await click(page, 'usage');
   await page.locator('.quota-card').first().waitFor();
   assert.equal(await page.locator('.quota-card').count(), 3);
+  assert.match(await page.locator('.quota-card').first().textContent(), /剩余 76%/);
   await shot(page, '07-usage-quotas');
 
   await page.locator('[data-a="usage-tab"][data-v="ledger"]').click();

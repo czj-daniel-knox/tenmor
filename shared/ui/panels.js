@@ -36,21 +36,26 @@ function evidenceCard(run) {
  const done=!['running','attention'].includes(run.status);
  const vState=ev.verification_state||(ev.verified?'passed':'unverified');
  const rState=ev.review_state||'not_applicable';
+ const hasFault=vState==='failed'||vState==='stale'||ev.failed_tasks>0||ev.blocked_tasks>0;
  const icon=vState==='passed'?'CircleCheck':vState==='failed'?'TriangleAlert':vState==='stale'?'RefreshCw':done?'ListChecks':'LoaderCircle';
- const cls=vState==='passed'?'ready':vState==='failed'||vState==='stale'||ev.unverified_items?.length?'warn':'accent';
+ const cls=vState==='passed'?'ready':hasFault?'warn':'accent';
  const title=vState==='passed'?'交付已验收通过':vState==='failed'?'交付验收未通过':vState==='stale'?'产物已变更，需重新验收':done?'本轮交付概要（待验收）':'协作执行中';
  const execBadge=ev.execution_state==='completed'?`<span class="ev-badge ok">${I('Check',11)}已完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`
    :ev.execution_state==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}失败 ${ev.failed_tasks} · 完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`
-   :`<span class="ev-badge warn">${I('Clock',11)}完成 ${ev.completed_tasks}/${ev.total_tasks}${ev.blocked_tasks?' · 受阻 '+ev.blocked_tasks:''}</span>`;
+   :ev.blocked_tasks?`<span class="ev-badge warn">${I('Clock',11)}完成 ${ev.completed_tasks}/${ev.total_tasks} · 受阻 ${ev.blocked_tasks}</span>`
+   :`<span class="ev-badge info">${I('LoaderCircle',11,done?'':'spin')}已完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`;
  const reviewBadge=rState==='approved'?`<span class="ev-badge ok">${I('Check',11)}主控已审阅</span>`
    :rState==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}终审发现问题</span>`
-   :rState==='pending'?`<span class="ev-badge warn">${I('Clock',11)}待主控审阅</span>`
+   :rState==='pending'?(done?`<span class="ev-badge warn">${I('Clock',11)}待主控审阅</span>`:`<span class="ev-badge">${I('Clock',11)}等待任务完成</span>`)
    :`<span class="ev-badge">无独立终审</span>`;
  const verifyBadge=vState==='passed'?`<span class="ev-badge ok">${I('CircleCheck',11)}${ev.human_signoff?.status==='approved'?'人工确认通过':'核验通过'}${ev.commands_run?` · 命令 ${ev.commands_run}`:''}</span>`
    :vState==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}${ev.human_signoff?.status==='rejected'?'人工已退回':'检查失败'}${ev.commands_failed?` (${ev.commands_failed})`:''}</span>`
    :vState==='stale'?`<span class="ev-badge warn">${I('RefreshCw',11)}产物已更新，旧验收失效</span>`
-   :vState==='pending'?`<span class="ev-badge warn">${I('Clock',11)}存在待核实项</span>`
+   :vState==='pending'?(done?`<span class="ev-badge warn">${I('Clock',11)}存在待核实项</span>`:`<span class="ev-badge">${I('Clock',11)}执行完成后验收</span>`)
    :`<span class="ev-badge">待人工确认或命令验证</span>`;
+ const approvedDone=ev.human_signoff?.status==='approved'&&vState==='passed';
+ // 运行中不重复把正常的「进行中/等待执行」项当作告警刷屏，仅展示异常或已结束后的待核实项
+ const shownUnverified=done?(ev.unverified_items||[]):(ev.unverified_items||[]).filter(x=>!/（(?:进行中|等待执行)）$/.test(x));
  return `<section class="evidence-card">
    <div class="evidence-head">${I(icon,15,cls+(done?'':' spin'))}<span>${h(title)}</span></div>
    <div class="evidence-tri">
@@ -62,10 +67,12 @@ function evidenceCard(run) {
      ${ev.files_touched?.length?`<span class="evidence-pill">${I('FileCode',12)}涉及 ${ev.files_touched.length} 产物</span>`:''}
      ${run.contextFields?.length?`<span class="evidence-pill">${I('BookOpen',12)}已引用状态卡</span>`:''}
    </div>
-   ${ev.unverified_items?.length?`<ul class="evidence-list">${ev.unverified_items.slice(0,4).map(x=>`<li>${h(x)}</li>`).join('')}</ul>`:''}
+   ${shownUnverified.length?`<ul class="evidence-list">${shownUnverified.slice(0,4).map(x=>`<li>${h(x)}</li>`).join('')}</ul>`:''}
    ${run.status==='completed'?`<div class="evidence-signoff">
-     ${B('run-signoff-ok','Check','人工确认本轮产物验收通过',run.id,ev.human_signoff?.status==='approved'?'compact accent':'compact outline','确认验收',12)}
-     ${B('run-signoff-reject','RotateCcw','退回本轮成果并记录意见',run.id,'compact outline','退回修订',12)}
+     ${approvedDone
+       ? `<button type="button" class="compact ready" disabled>${I('CircleCheck',12)}<span>已确认验收</span></button>`
+       : B('run-signoff-ok','Check','人工确认本轮产物验收通过',run.id,'compact outline','确认验收',12)}
+     ${B('run-signoff-reject','RotateCcw',approvedDone?'重新审阅或退回修订':'退回本轮成果并记录意见',run.id,'compact outline',approvedDone?'重新审阅':'退回修订',12)}
      ${ev.files_touched?.length?B('files','Layers','去产物工作台审阅',run.id,'compact','打开产物',12):''}
    </div>`:''}
  </section>`;

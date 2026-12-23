@@ -1,5 +1,5 @@
 :root{
-  color-scheme:light;--canvas:#fff;--nav-bg:#f7f8fa;--side:#fbfcfd;--field:#fff;--floating:#fff;--tone:#f4f5f7;--muted:#66707f;--sub:#8b93a1;--ink:#171a1f;--line:#eceef2;--border:#dfe3ea;--hover:#121e300d;--chosen:#e9edf2;--accent:#2161ca;--accent-bg:#eaf2ff;--user:#eff4fb;--user-ink:#162436;--avatar:#fff;--warn:#ac571f;--red:#c34242;--green:#18815a;--added:#ecfbf3;--removed:#fff0ef;
+  color-scheme:light;--canvas:#fff;--nav-bg:#f7f8fa;--side:#fbfcfd;--field:#fff;--floating:#fff;--tone:#f4f5f7;--muted:#5c6675;--sub:#626c7b;--ink:#171a1f;--line:#e9ecf1;--border:#cfd6e0;--hover:#121e300d;--chosen:#e9edf2;--accent:#2161ca;--accent-bg:#eaf2ff;--user:#eff4fb;--user-ink:#162436;--avatar:#fff;--warn:#964410;--red:#c34242;--green:#18815a;--added:#ecfbf3;--removed:#fff0ef;
   --shadow:0 4px 16px #182a430d,0 1px 3px #182a4308;--float-shadow:0 14px 40px #1d293918,0 3px 10px #1824370b,0 0 0 1px #2026340c;
   font:14px/1.55 "Inter","Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   font-feature-settings:"cv02","cv03","cv04","cv11";

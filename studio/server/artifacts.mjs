@@ -312,6 +312,7 @@ export class ArtifactStore {
 
   /**
    * 从托管快照恢复历史版本（仅当该版本为 snapshot 且快照文件存在时允许）。
+   * 恢复前强制检查工作区是否存在尚未登记的外部修改：如有，必须先自动备份为快照，备份失败则拒绝覆盖。
    */
   restoreVersion(threadId, artifactId, versionId) {
     const art = check(this.get(threadId, artifactId), '产物不存在', 404);
@@ -325,16 +326,44 @@ export class ArtifactStore {
     const stat = fs.statSync(snapshot);
     check(stat.size === ver.bytes && quickDigest(snapshot, stat) === ver.hash, '快照内容已改变', 409);
     const abs = projectPath(art.root, art.relative, { createParents: true });
+
+    // P0 保护：若当前磁盘存在尚未登记或尚未做快照的内容，恢复前必须先落盘备份快照，防止覆盖丢失用户外部修改
+    let backedUpVersion = null;
+    if (fs.existsSync(abs)) {
+      const curStat = fs.statSync(abs);
+      if (curStat.isFile()) {
+        const curHash = quickDigest(abs, curStat);
+        const latestVer = art.versions.at(-1);
+        const alreadySnapshotted = latestVer && latestVer.hash === curHash && latestVer.bytes === curStat.size
+          && latestVer.storage === 'snapshot' && latestVer.snapshot_path && fs.existsSync(latestVer.snapshot_path);
+        if (!alreadySnapshotted) {
+          check(curStat.size <= SNAPSHOT_MAX_BYTES, '当前工作区存在超大未登记修改（超过 8MB 无法自动备份），请先手动另存后再恢复历史版本', 409);
+          const backup = this.registerFile(threadId, art.root, art.relative, {
+            source: 'external-edit',
+            note: `恢复至 v${ver.version_no} 前自动备份的当前工作区内容`,
+            forceSnapshot: true,
+          });
+          const bVer = backup?.artifact?.versions?.at(-1);
+          check(bVer?.storage === 'snapshot' && bVer?.snapshot_path && fs.existsSync(bVer.snapshot_path), '恢复前自动备份当前内容失败，已中止覆盖以保护工作区文件', 500);
+          backedUpVersion = bVer;
+        }
+      }
+    }
+
     // 原子替换，避免沿目标硬链接覆盖其他文件。
     const temp = path.join(path.dirname(abs), uid('restore'));
     fs.copyFileSync(snapshot, temp, fs.constants.COPYFILE_EXCL);
     try { fs.renameSync(temp, abs); }
     finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
-    return this.registerFile(threadId, art.root, art.relative, {
+    const restored = this.registerFile(threadId, art.root, art.relative, {
       source: 'user',
       note: `恢复至 v${ver.version_no}`,
       forceSnapshot: true,
     });
+    if (restored?.artifact) {
+      this.onChange?.(threadId, restored.artifact);
+    }
+    return { ...restored, backed_up_version: backedUpVersion };
   }
 
   /**
