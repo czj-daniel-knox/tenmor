@@ -4,17 +4,36 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,check} from '../../shared/io.mjs';
 import {localReference} from '../../shared/references.mjs';
+import {parseDocxPreview,parseXlsxPreview} from './office-preview.mjs';
 const exe=promisify(execFile);
 const system=path.join(process.env.SystemRoot||'C:\\Windows','System32');
 const BLOCKED_PREVIEW_EXT=/\.(?:exe|com|msi|lnk|url|scr|hta|reg|pif|cpl|dll|sys|bat|cmd|zip|asar)$/i;
 const IMAGE_MIMES={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.svg':'image/svg+xml'};
 const LANG_MAP={'.js':'javascript','.mjs':'javascript','.cjs':'javascript','.ts':'typescript','.tsx':'typescript','.jsx':'javascript','.py':'python','.json':'json','.md':'markdown','.css':'css','.html':'html','.xml':'xml','.sql':'sql','.cs':'csharp','.ps1':'powershell','.sh':'bash','.yml':'yaml','.yaml':'yaml','.toml':'toml','.diff':'diff'};
 
+export function projectPath(root,relative,{createParents=false}={}) {
+  check(root && relative && typeof relative==='string' && !path.isAbsolute(relative)&&!relative.includes(':')&&!relative.includes('\0'),'无效的项目路径');
+  const parts=relative.split(/[\\/]/).filter(v=>v&&v!=='.');
+  check(parts.length && !parts.some(p=>p==='..'||p.toLowerCase()==='.git'||(process.platform==='win32'&&/[. ]$/.test(p))),'无效的项目路径');
+  const base=fs.realpathSync.native(root);
+  let abs=base;
+  // 在创建下一级目录前先校验已存在的父目录，避免跟随 Junction 写出项目。
+  for(const [i,part] of parts.entries()) {
+    const next=path.join(abs,part);
+    if(createParents&&!fs.lstatSync(next,{throwIfNoEntry:false})) {
+      if(i===parts.length-1)return next;
+      fs.mkdirSync(next);
+    }
+    abs=fs.realpathSync.native(next);
+    const rel=path.relative(base,abs);
+    check(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel)&&!rel.split(path.sep).some(p=>p.toLowerCase()==='.git'),'文件位于项目之外',403);
+  }
+  return abs;
+}
+
 function resolveInside(root,relative) {
-  check(root && relative && typeof relative==='string' && !path.isAbsolute(relative)&&!relative.includes(':')&&!relative.split(/[\\/]/).includes('..'),'无效的项目路径');
-  const baseRoot=fs.realpathSync(root),abs=fs.realpathSync(path.join(baseRoot,relative));
-  const rel=path.relative(baseRoot,abs);
-  check(!rel.startsWith('..')&&!path.isAbsolute(rel)&&!rel.split(path.sep).includes('.git')&&fs.statSync(abs).isFile(),'文件位于项目之外');
+  const abs=projectPath(root,relative);
+  check(fs.statSync(abs).isFile(),'目标不是文件');
   return abs;
 }
 
@@ -22,7 +41,60 @@ export function projectFile(workspace,relative) {
   return resolveInside(workspace,relative);
 }
 
-export function previewReference(workspaceOrList,raw,{allowExternal=false,extraAllowedDirs=[],full=false}={}) {
+const SEARCH_SKIP_DIRS=new Set(['.git','node_modules','dist','build','bin','obj','cache','.next','.venv','__pycache__','temp','logs','data']);
+
+function searchRelativeMatches(roots, rawRel, { maxDepth = 6, maxEntries = 4000, maxMatches = 12 } = {}) {
+  const target = String(rawRel || '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+  if (!target || path.isAbsolute(target) || target.split('/').includes('..')) return [];
+  const suffix = '/' + target;
+  const matches = [];
+  const seen = new Set();
+  let scanned = 0;
+
+  for (const ws of roots) {
+    if (!ws || !fs.existsSync(ws)) continue;
+    let realBase;
+    try { realBase = fs.realpathSync.native(ws); } catch { continue; }
+    const baseLower = realBase.toLowerCase();
+
+    const walk = (dir, relDir, depth) => {
+      if (depth > maxDepth || scanned >= maxEntries || matches.length >= maxMatches) return;
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const ent of entries) {
+        if (scanned >= maxEntries || matches.length >= maxMatches) break;
+        scanned += 1;
+        if (ent.name.startsWith('.') && ent.name.toLowerCase() === '.git') continue;
+        const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
+        const childAbs = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (SEARCH_SKIP_DIRS.has(ent.name.toLowerCase())) continue;
+          // 跳过指向项目外的符号链接目录
+          if (ent.isSymbolicLink()) continue;
+          walk(childAbs, childRel, depth + 1);
+        } else if (ent.isFile()) {
+          const norm = childRel.toLowerCase();
+          if (norm === target || norm.endsWith(suffix)) {
+            try {
+              const realFile = fs.realpathSync.native(childAbs);
+              const relCheck = path.relative(realBase, realFile);
+              if (relCheck === '..' || relCheck.startsWith('..' + path.sep) || path.isAbsolute(relCheck)) continue;
+              const dedupKey = realFile.toLowerCase();
+              if (seen.has(dedupKey)) continue;
+              seen.add(dedupKey);
+              const stat = fs.statSync(realFile);
+              matches.push({ root: ws, relative: childRel, file: realFile, name: ent.name, bytes: stat.size });
+            } catch {}
+          }
+        }
+      }
+    };
+    walk(realBase, '', 0);
+  }
+  return matches;
+}
+
+export function previewReference(workspaceOrList,raw,{allowExternal=false,extraAllowedDirs=[],full=false,media=null,localTools=null}={}) {
   const item=check(localReference(raw),'仅支持本项目内的文件链接');
   const roots=Array.isArray(workspaceOrList)?workspaceOrList.filter(Boolean):[workspaceOrList].filter(Boolean);
   const extras=Array.isArray(extraAllowedDirs)?extraAllowedDirs.filter(Boolean):[];
@@ -31,6 +103,21 @@ export function previewReference(workspaceOrList,raw,{allowExternal=false,extraA
     const rel=path.isAbsolute(item.path)?path.relative(ws,item.path):item.path;
     if(!rel.startsWith('..')&&!path.isAbsolute(rel)) {
       try { file=resolveInside(ws,rel); matchedRoot=ws; relative=rel; scope='project'; break; } catch {}
+    }
+  }
+  // 当链接为相对路径或裸文件名（如 journal.mjs）且项目根目录直查未命中时，在当前项目子目录内安全反查
+  if(!file && !path.isAbsolute(item.path)) {
+    const found=searchRelativeMatches(roots,item.path);
+    if(found.length===1) {
+      file=resolveInside(found[0].root,found[0].relative);
+      matchedRoot=found[0].root;
+      relative=found[0].relative;
+      scope='project';
+    } else if(found.length>1) {
+      throw Object.assign(new Error(`在项目中找到 ${found.length} 个同名文件，请选择要查看的文件`),{
+        status:409,code:'ambiguous_file',
+        meta:{query:item.path,line:item.line,candidates:found.map(m=>({relative:m.relative,root:m.root,name:m.name,bytes:m.bytes}))}
+      });
     }
   }
   if(!file) {
@@ -58,17 +145,44 @@ export function previewReference(workspaceOrList,raw,{allowExternal=false,extraA
       file=real;matchedRoot=path.dirname(real);relative=real;scope='external';
     }
   }
-  check(file,'链接指向项目之外，未读取');
+  check(file, path.isAbsolute(item.path) ? '链接指向项目之外，未读取' : `在当前项目中未找到文件：${item.path}`, path.isAbsolute(item.path) ? 403 : 404);
   if(BLOCKED_PREVIEW_EXT.test(file))throw new Error('此类文件不可作为预览打开');
   const extension=path.extname(file).toLowerCase();
   const stat=fs.statSync(file);
-  const canOpen=/^\.(?:md|txt|log|csv|json|yml|yaml|toml|pdf|png|jpe?g|gif|webp|svg|xlsx?|docx?|pptx?)$/.test(extension);
-  const result={relative,path:file,root:matchedRoot,scope,name:path.basename(file),line:item.line,bytes:stat.size,ext:extension,canOpen};
+  const canOpen=/^\.(?:m?[jt]sx?|cjs|py|rb|rs|go|c|cpp|h|cs|java|css|less|scss|html|xml|sql|sh|ps1|md|markdown|mdx|tex|latex|bib|txt|log|csv|tsv|json|yml|yaml|toml|pdf|png|jpe?g|gif|webp|svg|mp3|wav|m4a|ogg|flac|aac|mp4|webm|mov|mkv|xlsx?|docx?|pptx?|rtf)$/i.test(extension);
+  const openerInfo=localTools?localTools.resolveOpenerForFile(file):null;
+  const openers=localTools?(localTools.getConfig().apps||[]).filter(a=>a.id==='system'||a.detected).map(a=>({id:a.id,name:a.name,category:a.category})):[];
+  const result={
+    relative,path:file,root:matchedRoot,scope,name:path.basename(file),line:item.line,bytes:stat.size,ext:extension,canOpen,
+    opener:openerInfo?.app?.name||'系统默认关联程序',
+    openerId:openerInfo?.app?.id||'system',
+    ruleId:openerInfo?.ruleId||'',
+    openers,
+  };
   if(IMAGE_MIMES[extension]) {
+    const grant=media?media.issueGrant(file):null;
     if(stat.size<=6*1024*1024) {
-      return {...result,kind:'image',mime:IMAGE_MIMES[extension],data:fs.readFileSync(file).toString('base64')};
+      return {...result,kind:'image',mime:IMAGE_MIMES[extension],data:fs.readFileSync(file).toString('base64'),...(grant?{mediaUrl:grant.url}:{})};
     }
+    if(grant) return {...result,kind:'image',mime:IMAGE_MIMES[extension],mediaUrl:grant.url};
     return {...result,kind:'binary'};
+  }
+  if(extension==='.docx') {
+    const docx=parseDocxPreview(file);
+    if(docx) return {...result,kind:'docx',docx};
+    return {...result,kind:'binary'};
+  }
+  if(extension==='.xlsx') {
+    const xlsx=parseXlsxPreview(file);
+    if(xlsx) return {...result,kind:'xlsx',xlsx};
+    return {...result,kind:'binary'};
+  }
+  if(media && /^\.(?:pdf|mp3|wav|m4a|ogg|flac|aac|mp4|webm|mov|mkv|m4v)$/i.test(extension)) {
+    try {
+      const grant=media.issueGrant(file);
+      const mKind=extension==='.pdf'?'pdf':/^\.(?:mp3|wav|m4a|ogg|flac|aac)$/i.test(extension)?'audio':'video';
+      return {...result,kind:mKind,mediaUrl:grant.url,mime:grant.mime};
+    } catch {}
   }
   const isBinaryExt=/^\.(?:pdf|xlsx?|docx?|pptx?)$/.test(extension);
   if(isBinaryExt||stat.size>1024*1024)return {...result,kind:'binary'};
@@ -79,7 +193,7 @@ export function previewReference(workspaceOrList,raw,{allowExternal=false,extraA
   const first=full?0:Math.max(0,Math.min(item.line-1,lines.length-1)-24);
   const last=Math.min(first+span,lines.length);
   const lang=LANG_MAP[extension]||'';
-  const kind=extension==='.md'?'markdown':lang?'code':'text';
+  const kind=extension==='.md'||extension==='.markdown'||extension==='.mdx'?'markdown':(extension==='.csv'||extension==='.tsv')?'csv':lang?'code':'text';
   return {...result,kind,lang,first:first+1,count:lines.length,truncated:last<lines.length||first>0,
     text:lines.slice(first,last).map(v=>v.length>2400?v.slice(0,2400)+'…':v).join('\n')};
 }
@@ -231,7 +345,7 @@ try {
   const paths=result.stdout.replace(/^\uFEFF/,'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   return {paths};
 }
-function launch(file,args) {
+export function launch(file,args) {
   return new Promise((resolve,reject)=>{
     const p=spawn(file,args,{windowsHide:true,detached:true,stdio:'ignore',shell:false});
     p.once('error',reject);p.once('spawn',()=>{p.unref();resolve({ok:true});});

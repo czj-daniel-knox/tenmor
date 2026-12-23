@@ -29,8 +29,8 @@ export async function mount(bridge) {
  const dark=matchMedia('(prefers-color-scheme: dark)');
  const s={...bridge,saved,save,online:true,room:null,threads:[],connections:[],usage:[],pending:[],workspaces:[],projects:[],watches:[],attention:new Set(),closed:new Set(),
    navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',lastPanel:'activity',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],annDraft:null,projectRules:null,reviewTarget:'',activeWorktree:'',activeRoot:'',
-   viewer:null,sideChat:null,sideAsking:false,allowedExternalFiles:new Set(),allowedExternalDirs:new Set(),inlineApprovalIdx:0,dismissedDock:new Set(),
-   memo:false,files:[],quotes:[],modal:'',menu:'',pinnedScroll:true,lastId:'',config:{},requesting:false,
+   viewer:null,viewerTabs:[],viewerTabId:'',sideChat:null,sideAsking:false,allowedExternalFiles:new Set(),allowedExternalDirs:new Set(),inlineApprovalIdx:0,dismissedDock:new Set(),
+   memo:false,files:[],quotes:[],editingMsgId:'',modal:'',menu:'',pinnedScroll:true,lastId:'',config:{},requesting:false,
    get id(){return this.room?.thread.thread_id||'';},get thread(){return this.room?.thread;},
    get small(){return this.plugin||innerWidth<820;},get members(){return this.thread?.participants||[];},
    get messages(){return this.room?.messages||[];},get runs(){return this.room?.runs||[];},
@@ -104,10 +104,11 @@ export async function mount(bridge) {
   shell.classList.toggle('compact-mode',narrow);
   shell.classList.toggle('has-nav',s.navOpen);
   shell.classList.toggle('has-panel',!!s.panel);
-  shell.classList.toggle('blank',!s.messages.length&&!s.runs.length);
+  shell.classList.toggle('blank',!s.messages.length&&!s.runs.some(r=>r.status!=='withdrawn'));
   shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',236)),Math.max(204,innerWidth*.28))+'px');
-  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(236,innerWidth*.22)+460:420));
-  const rightW=Math.min(Math.max(310,saved('right',384)),maxRight);
+  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(236,innerWidth*.22)+420:360));
+  const preferredRight=s.wbWide&&(s.panel==='files'||s.panel==='viewer')?Math.min(720,maxRight):saved('right',384);
+  const rightW=Math.min(Math.max(310,preferredRight),maxRight);
   shell.style.setProperty('--right',rightW+'px');
   const dock=$('#approval-dock');
   if(dock) dock.style.right=(s.panel&&!narrow?rightW+18:18)+'px';
@@ -164,27 +165,32 @@ export async function mount(bridge) {
      order.push(['fork-origin',()=>`<div class="fork-banner">${I('ForkBranch',13,'thin')}<span>已从${exists?`<button type="button" ${act('room',src.thread_id)}>「${h(src.title||'原会话')}」</button>`:`「${h(src.title||'原会话')}」`}分支</span></div>`]);
    }
    if(list.length>=300 && !s.expanded)order.push(['more',()=>B('older','History','加载更早的消息','','compact','加载更早的消息')]);
+   const activeRun=s.runs.find(r=>['running','attention'].includes(r.status))||null;
    const seen=new Set();
    for(const [idx,m] of list.entries()) {
      const run=runs.get(m.run_id);
-     order.push([m.id,()=>message(s,m,list[idx-1])]);
-     if(run && !seen.has(run.id)&&!run.from_task&&!(run.status==='completed'&&run.tasks.length<=1)) {
-       if(!planned.has(run.id)||m.kind==='plan') {order.push([run.id,()=>progress(run),run]);seen.add(run.id);}
+     const mine=m.sender==='user';
+     const sig=mine
+       ? `mine:${m.id}:${activeRun?.id===m.run_id&&m.kind!=='supplement'&&m.kind!=='memo'?activeRun.status:''}:${s.editingMsgId===m.id?'edit':''}:${m.edited_at||''}:${m.summary||''}`
+       : undefined;
+     order.push([m.id,()=>message(s,m,list[idx-1],activeRun),sig,'msg-slot']);
+     if(run && run.status!=='withdrawn' && !seen.has(run.id)&&!run.from_task&&!(run.status==='completed'&&run.tasks.length<=1)) {
+       if(!planned.has(run.id)||m.kind==='plan') {order.push([run.id,()=>progress(run),run,'progress-slot']);seen.add(run.id);}
      }
    }
-   for(const r of s.runs.slice().reverse()) if(!seen.has(r.id)&&r.from_task&&['running','attention'].includes(r.status))order.push([r.id,()=>progress(r),r]);
+   for(const r of s.runs.slice().reverse()) if(!seen.has(r.id)&&r.from_task&&['running','attention'].includes(r.status))order.push([r.id,()=>progress(r),r,'progress-slot']);
    const keys=new Set(order.map(v=>v[0]));
    for(const [key,el] of s.rendered)if(!keys.has(key)){el.remove();s.rendered.delete(key);}
    let prev=null;
-   for(const [key,render,dynamic] of order){
+   for(const [key,render,dynamic,slot='msg-slot'] of order){
      let el=s.rendered.get(key);
-     if(!el){el=document.createElement('div');el.dataset.key=key;el.className=dynamic?'progress-slot':'msg-slot';s.rendered.set(key,el);el.innerHTML=render();}
-     else if(dynamic&&dynamic!==el._run){const html=render();if(html!==el._content)el.innerHTML=html;el._content=html;}
-     if(dynamic)el._run=dynamic;
+     if(!el){el=document.createElement('div');el.dataset.key=key;el.className=slot;s.rendered.set(key,el);el.innerHTML=render();}
+     else if(dynamic!==undefined&&dynamic!==el._run){const html=render();if(html!==el._content)el.innerHTML=html;el._content=html;}
+     if(dynamic!==undefined)el._run=dynamic;
      if(el.previousElementSibling!==prev||!el.isConnected)hst.insertBefore(el,prev?prev.nextElementSibling:hst.firstChild);
      prev=el;
    }
-   shell.classList.toggle('blank',!list.length&&!s.runs.length);
+   shell.classList.toggle('blank',!list.length&&!s.runs.some(r=>r.status!=='withdrawn'));
    const position=reset?positions.get(s.id):anchor;
    if(s.changingScroll&&!reset)return s.redrawOutline();
    if(position){s.pinnedScroll=false;s.restoreAnchor(position);}
@@ -196,12 +202,13 @@ export async function mount(bridge) {
    s.extra=[];
    s.clearSelectionUi?.();
    if(s.id){const a=s.readAnchor();if(a)positions.set(s.id,a);else positions.delete(s.id);}
-   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
+   s.room=room;s.editingMsgId='';s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.workbench=null;s.wbAnnDraft={};s.wbWide=false;s.wbSheetIdx=0;s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.viewerTabs=[];s.viewerTabId='';s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
    if(s.panel==='viewer') s.panel=s.lastPanel||'';
    if(s.small) {s.panel='';s.navOpen=false;}
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';
    if(s.id) save('room',s.id);
    s.layout();s.drawNav();s.restore();s.drawChat({reset:true});s.drawPanel();
+   if(s.id&&s.panel==='files')s.loadWorkbench().catch(s.fail);
    if(s.id&&s.panel==='diff')s.loadDiff().catch(s.fail);
    if(s.id&&s.panel==='side')s.loadSideChat().catch(()=>{});
  };
@@ -245,6 +252,10 @@ export async function mount(bridge) {
    s.threads=data.threads;s.connections=data.connections;s.config=data.config;s.workspaces=data.workspaces;s.projects=data.projects||[];s.watches=data.watches;
    if(Array.isArray(data.pending))s.pending=data.pending;
    if(data.usage?.length)s.usage=data.usage;
+   if(data.usageDetail)s.usageDetail=data.usageDetail;
+   if(data.ledger)s.ledger=data.ledger;
+   if(data.localTools)s.localTools=data.localTools;
+   if(Array.isArray(data.playbooks))s.playbooks=data.playbooks;
    s.applyTheme();
    if(!s.id||data.room?.thread.thread_id!==s.id) s.showRoom(data.room);
    else {
@@ -264,12 +275,14 @@ export async function mount(bridge) {
    if(type==='config'){s.config=d.config;s.applyTheme();s.compose();return;}
    if(type==='watches'){s.watches=d.watches;if(s.panel==='activity')s.drawPanel();return;}
    if(type==='projects'){s.projects=d.projects||[];s.drawNav();return;}
+   if(type==='tools'){s.localTools=d.localTools;if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');return;}
+   if(type==='playbooks'){s.playbooks=d.playbooks||[];return;}
    if(type==='thread'){s.refreshThreads(d.thread);return;}
    if(type==='external'){
      if(id!==s.id&&!s.threads.some(t=>t.thread_id===id))s.reload().catch(s.fail);
      else if(id===s.id&&!s.busy)s.api('room',{id}).then(r=>{
        if(s.id!==id||s.busy)return;
-       if(r.messages.at(-1)?.id!==s.messages.at(-1)?.id){s.room=r;s.drawChat();}
+       if(d?.edited||d?.recalled||r.messages.length!==s.messages.length||r.messages.at(-1)?.id!==s.messages.at(-1)?.id){s.room=r;s.drawChat();s.compose();}
        s.refreshThreads(r.thread);
      }).catch(()=>{});
      return;
@@ -282,7 +295,21 @@ export async function mount(bridge) {
    if(id!==s.id||!s.room)return;
    if(type==='review'){
      s.room.annotations=d.annotations||[];
-     if(s.panel==='diff')s.drawPanel();
+     if(s.panel==='diff'||s.panel==='files')s.drawPanel();
+     return;
+   }
+   if(type==='artifacts'){
+     if(s.workbench) {
+       s.workbench.registered=d.artifacts||[];
+       s.workbench.workspace=(s.workbench.workspace||[]).filter(f=>!s.workbench.registered.some(a=>a.relative===f.relative&&a.root===f.root));
+     }
+     if(s.panel==='files') s.drawPanel();
+     return;
+   }
+   if(type==='manifest'){
+     if(s.workbench?.saving)return;
+     if(s.workbench)s.workbench.manifest=d.manifest||{items:[],note:''};
+     if(s.panel==='files') s.drawPanel();
      return;
    }
    if(type==='message'){
@@ -292,7 +319,7 @@ export async function mount(bridge) {
    if(type==='run'){
      const i=s.runs.findIndex(r=>r.id===d.run.id);
      if(i<0) s.runs.unshift(d.run);else s.runs[i]=d.run;
-     s.room.busy=['running','attention'].includes(d.run.status);
+     s.room.busy=s.runs.some(r=>['running','attention'].includes(r.status));
      const expand=()=>{if(id===s.id&&s.busy&&s.config.show_activity&&!s.plugin&&innerWidth>=1080&&!saved('hidePanel',false)&&!s.panel)s.showPanel('activity');};
      if(d.run.status==='attention'||d.run.tasks.length>1)expand();
      else if(i<0)setTimeout(()=>{if(s.runs.some(r=>r.id===d.run.id&&r.status==='running'))expand();},1300);

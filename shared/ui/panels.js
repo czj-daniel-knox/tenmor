@@ -1,13 +1,25 @@
 import {usageNote} from './controls.js';
 import {act,B,I,row,h,base,when,shortTime,avatar,prose,highlightCode,label,modelFull,elapsed,empty,bytes,workspaceDirs} from './kit.js';
 import {fileLine} from './chat.js';
+import {workbenchPanel,appBrandIcon,openerSplitButton,renderDocxView,renderXlsxView,renderCsvTable} from './workbench.js';
 
 export const tabs=[['activity','活动'],['diff','变更'],['files','产物'],['context','上下文'],['side','追问']];
 export function panelHead(s) {
  if(s.taskId) return `<header class="panel-head">${B('back','ArrowLeft','全部活动','','back','全部活动')}<span class="grow"></span>${B('refresh-detail','RefreshCw','刷新任务')}${B('close-panel','X','关闭')}</header>`;
  if(s.panel==='viewer') {
-   const title=s.viewer?.info?.name||s.viewer?.external?.name||'文件预览';
-   return `<header class="panel-head">${B('viewer-back','ArrowLeft','返回','','back','返回')}<span class="viewer-head-title clip" title="${h(s.viewer?.info?.path||s.viewer?.external?.path||title)}">${h(title)}</span><span class="grow"></span>${B('close-panel','X','关闭')}</header>`;
+   const vTabs=s.viewerTabs||[];
+   const activeId=s.viewerTabId||'';
+   const tabStrip=vTabs.length
+     ? `<div class="viewer-tabs-strip">${vTabs.map(t=>{
+         const on=t.id===activeId;
+         const name=t.info?.name||t.external?.name||t.title||'文件预览';
+         return `<div class="viewer-tab ${on?'on':''}">
+           <button type="button" class="viewer-tab-main" ${act('viewer-tab',t.id)} title="${h(t.info?.relative||t.info?.path||t.ref||name)}">${I('FileText',13)}<span class="clip">${h(name)}</span></button>
+           <button type="button" class="viewer-tab-x" ${act('viewer-tab-close',t.id)} title="关闭此标签" aria-label="关闭标签">${I('X',11)}</button>
+         </div>`;
+       }).join('')}</div>`
+     : `<span class="viewer-head-title clip">${h(s.viewer?.info?.name||s.viewer?.external?.name||'文件预览')}</span>`;
+   return `<header class="panel-head viewer-tabs-head">${B('viewer-back','ArrowLeft','返回主面板','','tiny','',15)}${tabStrip}<span class="grow"></span>${B('viewer-wide',s.wbWide?'PanelRight':'ZoomIn',s.wbWide?'恢复常规宽度':'加宽查看窗口','','tiny','',14)}${B('close-panel','X','关闭')}</header>`;
  }
  const openAnn=(s.room?.annotations||[]).filter(a=>a.status==='open').length;
  const sideCount=(s.sideChat?.items||[]).filter(i=>i.role==='assistant').length;
@@ -33,18 +45,47 @@ function evidenceCard(run) {
  const ev=run?.evidence;
  if(!ev||!ev.total_tasks)return '';
  const done=!['running','attention'].includes(run.status);
- const icon=ev.verified?'CircleCheck':ev.unverified_items?.length?'TriangleAlert':done?'ListChecks':'LoaderCircle';
- const cls=ev.verified?'ready':ev.unverified_items?.length?'warn':'accent';
- const title=ev.verified?'交付已核验':done?(ev.unverified_items?.length?'存在待核验项':'本轮交付概要'):'协作执行中';
+ const vState=ev.verification_state||(ev.verified?'passed':'unverified');
+ const rState=ev.review_state||'not_applicable';
+ const hasFault=vState==='failed'||vState==='stale'||ev.failed_tasks>0||ev.blocked_tasks>0;
+ const icon=vState==='passed'?'CircleCheck':vState==='failed'?'TriangleAlert':vState==='stale'?'RefreshCw':done?'ListChecks':'LoaderCircle';
+ const cls=vState==='passed'?'ready':hasFault?'warn':'accent';
+ const title=vState==='passed'?'交付已验收通过':vState==='failed'?'交付验收未通过':vState==='stale'?'产物已变更，需重新验收':done?'本轮交付概要（待验收）':'协作执行中';
+ const execBadge=ev.execution_state==='completed'?`<span class="ev-badge ok">${I('Check',11)}已完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`
+   :ev.execution_state==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}失败 ${ev.failed_tasks} · 完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`
+   :ev.blocked_tasks?`<span class="ev-badge warn">${I('Clock',11)}完成 ${ev.completed_tasks}/${ev.total_tasks} · 受阻 ${ev.blocked_tasks}</span>`
+   :`<span class="ev-badge info">${I('LoaderCircle',11,done?'':'spin')}已完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`;
+ const reviewBadge=rState==='approved'?`<span class="ev-badge ok">${I('Check',11)}主控已审阅</span>`
+   :rState==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}终审发现问题</span>`
+   :rState==='pending'?(done?`<span class="ev-badge warn">${I('Clock',11)}待主控审阅</span>`:`<span class="ev-badge">${I('Clock',11)}等待任务完成</span>`)
+   :`<span class="ev-badge">无独立终审</span>`;
+ const verifyBadge=vState==='passed'?`<span class="ev-badge ok">${I('CircleCheck',11)}${ev.human_signoff?.status==='approved'?'人工确认通过':'核验通过'}${ev.commands_run?` · 命令 ${ev.commands_run}`:''}</span>`
+   :vState==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}${ev.human_signoff?.status==='rejected'?'人工已退回':'检查失败'}${ev.commands_failed?` (${ev.commands_failed})`:''}</span>`
+   :vState==='stale'?`<span class="ev-badge warn">${I('RefreshCw',11)}产物已更新，旧验收失效</span>`
+   :vState==='pending'?(done?`<span class="ev-badge warn">${I('Clock',11)}存在待核实项</span>`:`<span class="ev-badge">${I('Clock',11)}执行完成后验收</span>`)
+   :`<span class="ev-badge">待人工确认或命令验证</span>`;
+ const approvedDone=ev.human_signoff?.status==='approved'&&vState==='passed';
+ // 运行中不重复把正常的「进行中/等待执行」项当作告警刷屏，仅展示异常或已结束后的待核实项
+ const shownUnverified=done?(ev.unverified_items||[]):(ev.unverified_items||[]).filter(x=>!/（(?:进行中|等待执行)）$/.test(x));
  return `<section class="evidence-card">
    <div class="evidence-head">${I(icon,15,cls+(done?'':' spin'))}<span>${h(title)}</span></div>
-   <div class="evidence-metrics">
-     <span class="evidence-pill ${ev.completed_tasks===ev.total_tasks?'ok':''}">${I('Check',12)}完成 ${ev.completed_tasks}/${ev.total_tasks}</span>
-     ${ev.commands_run?`<span class="evidence-pill ${ev.commands_failed?'warn':'ok'}">${I('Terminal',12)}命令 ${ev.commands_run}${ev.commands_failed?' · 失败 '+ev.commands_failed:''}</span>`:''}
-     ${ev.files_touched?.length?`<span class="evidence-pill">${I('FileCode',12)}涉及 ${ev.files_touched.length} 文件</span>`:''}
+   <div class="evidence-tri">
+     <div class="evidence-row"><b>任务执行</b>${execBadge}</div>
+     <div class="evidence-row"><b>主控审阅</b>${reviewBadge}</div>
+     <div class="evidence-row"><b>实际验收</b>${verifyBadge}</div>
+   </div>
+   <div class="evidence-metrics" style="margin-top:6px">
+     ${ev.files_touched?.length?`<span class="evidence-pill">${I('FileCode',12)}涉及 ${ev.files_touched.length} 产物</span>`:''}
      ${run.contextFields?.length?`<span class="evidence-pill">${I('BookOpen',12)}已引用状态卡</span>`:''}
    </div>
-   ${ev.unverified_items?.length?`<ul class="evidence-list">${ev.unverified_items.slice(0,4).map(x=>`<li>${h(x)}</li>`).join('')}</ul>`:''}
+   ${shownUnverified.length?`<ul class="evidence-list">${shownUnverified.slice(0,4).map(x=>`<li>${h(x)}</li>`).join('')}</ul>`:''}
+   ${run.status==='completed'?`<div class="evidence-signoff">
+     ${approvedDone
+       ? `<button type="button" class="compact ready" disabled>${I('CircleCheck',12)}<span>已确认验收</span></button>`
+       : B('run-signoff-ok','Check','人工确认本轮产物验收通过',run.id,'compact outline','确认验收',12)}
+     ${B('run-signoff-reject','RotateCcw',approvedDone?'重新审阅或退回修订':'退回本轮成果并记录意见',run.id,'compact outline',approvedDone?'重新审阅':'退回修订',12)}
+     ${ev.files_touched?.length?B('files','Layers','去产物工作台审阅',run.id,'compact','打开产物',12):''}
+   </div>`:''}
  </section>`;
 }
 
@@ -71,12 +112,7 @@ export function activity(s) {
 }
 
 export function filePanel(s) {
- const files=[...new Set([...s.tasks().flatMap(t=>t.files||[]),...(s.room?.context?.modified_files||[]),...s.messages.flatMap(m=>m.files||[])])];
- const focusFiles=s.thread?.project_files||[];
- const attached=[...new Map(s.messages.flatMap(m=>m.attachments||[]).filter(v=>v?.id).map(v=>[v.id,v])).values()];
- return `<div class="panel-pad">${focusFiles.length?'<h4>项目焦点文件 · '+focusFiles.length+'</h4>'+focusFiles.map(f=>fileLine(f)).join(''):''}
-  <h4>关联文件 · ${files.length}</h4>${files.length?files.map(f=>fileLine(f)).join(''):empty('FileText','还没有关联文件','成员公开报告的文件会显示在此处。')}
-  ${attached.length?'<h4>会话附件</h4>'+attached.map(a=>row('preview','Paperclip',a.name,a.id,'<small>'+bytes(a.bytes)+'</small>')).join(''):''}</div>`;
+ return workbenchPanel(s);
 }
 
 /**
@@ -99,6 +135,14 @@ export function fileViewer(s) {
      </div>
    </div></div>`;
  }
+ if(v.ambiguous) {
+   const amb=v.ambiguous;
+   return `<div class="panel-pad"><div class="ext-guard">
+     <div class="ext-guard-head">${I('FolderOpen',18,'accent')}<strong>找到多处同名文件：${h(amb.query)}</strong></div>
+     <p class="hint">请选择你要在侧边栏预览的具体文件：</p>
+     <div class="wb-list">${(amb.candidates||[]).map(c=>row('open-ref','FileCode',c.relative,amb.line>1?`${c.relative}:${amb.line}`:c.relative,'<small>'+bytes(c.bytes)+'</small>')).join('')}</div>
+   </div></div>`;
+ }
  if(v.error) return `<div class="panel-pad"><div class="notice">${h(v.error)}</div></div>`;
  const info=v.info;
  if(!info) return empty('FileText','无法读取该文件');
@@ -106,8 +150,21 @@ export function fileViewer(s) {
  const isMd=info.kind==='markdown';
  const mdRendered=isMd&&v.mdRender!==false;
  let contentHtml='';
- if(info.kind==='image'&&info.data) {
-   contentHtml=`<div class="viewer-image-wrap"><img src="data:${h(info.mime)};base64,${h(info.data)}" alt="${h(info.name)}" ${act('viewer-zoom')}></div>`;
+ if(info.kind==='image'&&(info.mediaUrl||info.data)) {
+   const src=info.mediaUrl?info.mediaUrl:`data:${info.mime};base64,${info.data}`;
+   contentHtml=`<div class="viewer-image-wrap"><img src="${h(src)}" alt="${h(info.name)}" ${act('viewer-zoom')}></div>`;
+ } else if(info.kind==='docx'&&info.docx) {
+   contentHtml=renderDocxView(info.docx);
+ } else if(info.kind==='xlsx'&&info.xlsx) {
+   contentHtml=renderXlsxView(info.xlsx,v.sheetIdx||0,{sheetAct:'viewer-sheet'});
+ } else if(info.kind==='csv'&&info.text!=null) {
+   contentHtml=renderCsvTable(info.text,'',{cellAct:''});
+ } else if(info.kind==='audio'&&info.mediaUrl) {
+   contentHtml=`<div class="wb-audio-stage"><div class="wb-media-badge">${I('Activity',18)}<strong>${h(info.name)}</strong><small>${bytes(info.bytes)}</small></div><audio controls preload="metadata" src="${h(info.mediaUrl)}"></audio></div>`;
+ } else if(info.kind==='video'&&info.mediaUrl) {
+   contentHtml=`<div class="wb-video-stage"><video controls preload="metadata" src="${h(info.mediaUrl)}"></video></div>`;
+ } else if(info.kind==='pdf'&&info.mediaUrl) {
+   contentHtml=`<div class="wb-pdf-stage"><iframe src="${h(info.mediaUrl)}" title="${h(info.name)}"></iframe></div>`;
  } else if(info.text!=null) {
    if(mdRendered) {
      contentHtml=`<div class="viewer-md prose">${prose(info.text)}</div>`;
@@ -122,22 +179,24 @@ export function fileViewer(s) {
      contentHtml=`<div class="viewer-code">${rows}</div>`;
    }
  } else {
-   contentHtml=`<div class="empty-mini">${I('File',24)}<b>无法内嵌预览该二进制文件</b><span>可在文件夹中定位或用系统默认程序打开。</span></div>`;
+   contentHtml=`<div class="wb-external-card">${I('FileText',24)}<strong>${h(info.name)}</strong><p class="hint">此格式暂不支持内嵌渲染，可点击右上角用本机专业软件打开查看。</p><div class="buttons">${B('viewer-open','ExternalLink','用 '+(info.opener||'默认程序')+' 打开','','primary compact','用 '+(info.opener||'默认程序')+' 打开',14)}${B('viewer-locate','FolderOpen','在文件夹中定位','','outline compact','定位文件',14)}</div></div>`;
  }
+ const rawCrumb=String(info.relative||info.path||info.name||'').replace(/\\/g,'/');
+ const crumbParts=rawCrumb.split('/').filter(Boolean);
+ const crumbText=crumbParts.length>3?`… / ${crumbParts.slice(-2).join(' / ')}`:crumbParts.join(' / ');
  return `<div class="panel-pad viewer-wrap">
-   <div class="viewer-meta">
-     <span class="viewer-scope ${h(info.scope||'project')}">${h(scopeLabel)}</span>
-     ${info.bytes!=null?`<small>${bytes(info.bytes)}</small>`:''}
-     ${info.count?`<small>共 ${info.count} 行</small>`:''}
-     <span class="grow"></span>
-     ${isMd?B('viewer-toggle-md',mdRendered?'FileCode':'BookOpen',mdRendered?'查看源码':'排版预览','','compact',mdRendered?'源码':'排版',13):''}
-     ${info.truncated&&!v.full?B('viewer-load-full','ScrollText','加载全文','','compact','全文',13):''}
-   </div>
-   <div class="viewer-path-bar">
-     <code class="clip" title="${h(info.path||info.relative)}">${h(info.relative||info.path)}</code>
-     ${B('copy-path','Copy','复制路径',info.path||info.relative,'tiny','',13)}
-     ${B('viewer-locate','FolderOpen','在文件夹中定位','','tiny','',13)}
-     ${info.canOpen?B('viewer-open','ExternalLink','用默认程序打开','','tiny','',13):''}
+   <div class="viewer-subbar">
+     <div class="viewer-crumb-group clip" title="${h(info.path||info.relative)}">
+       ${info.scope!=='project'?`<span class="viewer-scope ${h(info.scope||'project')}">${h(scopeLabel)}</span>`:''}
+       <span class="viewer-crumb clip">${h(crumbText)}</span>
+       <small class="viewer-size">${info.bytes!=null?bytes(info.bytes):''}${info.count?` · ${info.count} 行`:''}</small>
+     </div>
+     <div class="viewer-sub-ops">
+       ${isMd?B('viewer-toggle-md',mdRendered?'FileCode':'BookOpen',mdRendered?'查看源码与行号':'排版预览','','compact outline',mdRendered?'源码':'排版',13):''}
+       ${info.truncated&&!v.full?B('viewer-load-full','ScrollText','加载全文','','compact outline','全文',13):''}
+       ${info.canOpen?openerSplitButton(info.openerId,info.opener,{openAct:'viewer-open',menuAct:'viewer-open-menu'}):''}
+       ${B('copy-path','Copy','复制完整路径',info.path||info.relative,'tiny','',13)}
+     </div>
    </div>
    ${contentHtml}
  </div>`;
@@ -149,12 +208,14 @@ export function fileViewer(s) {
 export function sideChat(s) {
  const sc=s.sideChat||{items:[],selection:null,member_id:''};
  const sel=sc.selection;
- const activeMemberId=sc.member_id||s.thread?.lead_id||'';
+ const eligible=s.members.filter(p=>['codex','pi','api'].includes(p.kind));
+ const activeMemberId=eligible.find(p=>p.id===sc.member_id)?.id||eligible.find(p=>p.id===s.thread?.lead_id)?.id||eligible[0]?.id;
  const items=sc.items||[];
  return `<div class="panel-pad side-chat-wrap">
    <div class="side-chat-head">
      <select id="side-member-select" class="review-select" aria-label="选择侧边回答成员">
-       ${s.members.map(p=>`<option value="${h(p.id)}" ${p.id===activeMemberId?'selected':''}>${h(p.name)}${p.id===s.thread?.lead_id?'（主）':p.kind==='api'?'（API）':''}</option>`).join('')}
+       ${!eligible.length?'<option value="">暂无可强制只读的成员</option>':''}
+       ${eligible.map(p=>`<option value="${h(p.id)}" ${p.id===activeMemberId?'selected':''}>${h(p.name)}${p.id===s.thread?.lead_id?'（主）':p.kind==='api'?'（API）':''}</option>`).join('')}
      </select>
      ${items.length||sel?B('side-clear','Trash2','清空侧边追问','','tiny','',14):''}
    </div>
@@ -438,7 +499,9 @@ export function detail(s,t) {
   ${!t.handoff&&t.dependencies?.length?'<p class="hint">依赖 '+t.dependencies.map(h).join('、')+'</p>':''}
   ${t.sent?.length?'<p class="hint">收到的材料 · '+t.sent.map(f=>h(f.name)).join('、')+'</p>':''}</details></div>
  ${handoffLinks(t)}
- ${items.length?`<div class="detail-section"><h4>执行活动 · ${items.length}</h4><div class="timeline">${items.map(e=>{
+ ${items.length||t.events_has_more?`<div class="detail-section"><h4>执行活动 · ${t.events_total||items.length}</h4>
+  ${t.events_has_more?`<div style="margin-bottom:6px">${B('detail-more','History','加载更早的活动记录',String(t.events_next_before||''),'compact outline',`加载更早记录（剩余 ${t.events_next_before} 条）`,13)}</div>`:''}
+  <div class="timeline">${items.map(e=>{
    const cls=e.status==='failed'||e.kind==='error'?'err':e.kind==='commandExecution'?'cmd':e.kind==='fileChange'?'edit':'';
    return `<div class="step ${cls}">${I(e.status==='running'?'Clock':e.kind==='error'?'TriangleAlert':e.kind==='commandExecution'?'Terminal':e.kind==='fileChange'?'Pencil':'Check',14)}
    <div class="grow">${e.output?`<details data-key="${h(e.id)}"><summary>${h(e.title)}</summary><pre>${h(e.output)}</pre></details>`:h(e.title)}</div><time>${shortTime(e.at)}</time></div>`;

@@ -24,20 +24,33 @@
 .workspace-pill:hover{background:var(--hover);color:var(--ink)}
 .workspace-pill .ico:first-child{flex:none;opacity:.85}
 .workspace-pill .ico:last-child{flex:none;opacity:.65}
-.message{margin-bottom:24px;position:relative;overflow-wrap:anywhere;font-size:14.5px;line-height:1.72;animation:enter .18s ease-out}
-.message.continued{margin-top:-8px}
+.message{margin-bottom:14px;position:relative;overflow-wrap:anywhere;font-size:14.5px;line-height:1.72;animation:enter .18s ease-out}
+.message.continued{margin-top:0}
 .message>header{display:flex;align-items:center;font-size:13px;gap:7px;margin-bottom:7px;min-height:22px}
 .message .model-hint{opacity:0;font-size:12px;color:var(--muted);transition:opacity .16s}
 .message>header:hover .model-hint,.message:focus-within .model-hint{opacity:1}
-.message>footer{display:flex;align-items:center;gap:2px;position:absolute;bottom:-26px;left:-4px;z-index:2;opacity:0;pointer-events:none;transition:opacity .15s ease;background:var(--canvas);border-radius:8px;padding:1px 2px}
+.message>footer{display:flex;align-items:center;gap:4px;margin-top:6px;min-height:26px;opacity:0;pointer-events:none;transition:opacity .15s ease}
 .message:focus-within>footer,.message:hover>footer{opacity:1;pointer-events:auto}
-.message>footer time{margin:0 5px 0 4px;font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.message>footer time{margin:0 4px 0 2px;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.message>footer .msg-edited-tag{font-size:11px;color:var(--sub);margin-right:2px}
 .message>footer button{height:26px;width:26px;border-radius:7px;color:var(--sub)}
 .message>footer button:hover{color:var(--ink);background:var(--hover)}
 .message>footer button.copied{color:var(--green)}
-.message>footer button svg{stroke-width:1.55}
-.message.mine{display:flex;align-items:flex-end;flex-direction:column;margin-bottom:28px}
-.mine footer{left:auto;right:-4px}
+.message>footer button svg{stroke-width:1.6}
+.message>footer button.msg-recall-btn{width:auto;padding:0 9px;gap:4px;font-size:12px;font-weight:500;color:var(--muted);border:1px solid var(--line);background:var(--tone);border-radius:99px}
+.message>footer button.msg-recall-btn:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));background:var(--accent-bg)}
+.message.mine{display:flex;align-items:flex-end;flex-direction:column;margin-bottom:18px}
+.message.mine>footer{justify-content:flex-end;opacity:.72;pointer-events:auto}
+.message.mine:hover>footer,.message.mine:focus-within>footer,.message.running-mine>footer{opacity:1}
+.msg-edit-box{width:min(100%,560px);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--border));background:var(--field);border-radius:16px;padding:10px 12px 9px;box-shadow:var(--shadow)}
+.msg-edit-box textarea{display:block;width:100%;border:0;background:transparent;outline:none;resize:none;font-size:14.5px;line-height:1.65;color:var(--ink);min-height:60px;max-height:240px;padding:2px 2px 6px}
+.msg-edit-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:1px solid var(--line);flex-wrap:wrap}
+.msg-edit-tip{font-size:12px;color:var(--muted);flex:1;min-width:140px}
+.msg-edit-acts{display:flex;align-items:center;gap:6px;flex:none}
+.msg-edit-cancel{padding:5px 12px;min-height:30px;border-radius:99px;font-size:12.5px;color:var(--muted);border:1px solid var(--line)}
+.msg-edit-cancel:hover{color:var(--ink);background:var(--hover)}
+.msg-edit-save{padding:5px 14px;min-height:30px;border-radius:99px;font-size:12.5px;font-weight:600;background:var(--accent);color:#fff}
+.msg-edit-save:hover{filter:brightness(1.06)}
 .fork-banner{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--tone);border:1px solid var(--line);font-size:12px;color:var(--muted);margin-bottom:14px}
 .fork-banner button{color:var(--accent);font-size:12px;padding:0 3px;min-height:0}
 .fork-banner button:hover{text-decoration:underline;background:none}

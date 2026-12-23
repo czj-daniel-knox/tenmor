@@ -67,7 +67,7 @@ export function header(s) {
   <div class="head-tools">${s.plugin?'':people}${B('outline','History','会话目录','','outline-open','',17)}${B('activity','ListChecks','活动','','head-tab '+(s.panel==='activity'?'selected':''),s.plugin?'':'活动',17)}
   ${count?`<span class="badge">${count}</span>`:''}
   ${s.plugin?B('desktop','ExternalLink','打开独立窗口')+B('more','Ellipsis','更多操作'):
-   B('diff','FileDiff','变更','','head-tab '+(s.panel==='diff'?'selected':''),'变更',16)+B('toggle-panel','PanelRight',s.panel?'收起侧栏':'打开侧栏')}</div>`;
+   B('files','Layers','产物工作台','','head-tab '+(s.panel==='files'?'selected':''),'产物',16)+B('diff','FileDiff','变更','','head-tab '+(s.panel==='diff'?'selected':''),'变更',16)+B('toggle-panel','PanelRight',s.panel?'收起侧栏':'打开侧栏')}</div>`;
 }
 export function toolbar(s) {
  const p=s.lead, c=s.conn(p);
@@ -82,9 +82,10 @@ export function toolbar(s) {
    ${effort?'<small>'+h(effortLabel(m,effort))+'</small>':''}${I('ChevronDown',12)}</button>
    ${B('members','Users','选择成员','','compact members-btn','成员')}
    ${strategyButton(s)}
+   ${B('playbooks','BookOpen','协作剧本模板','','compact','剧本',15)}
    </div>
    <div class="compose-right">
-   ${s.usage?.length?`<button class="icon-btn meter" ${act('usage')} title="查看多引擎剩余额度（${h(usageTip)}）">${icon}</button>`:''}
+   <button type="button" class="icon-btn meter ${minLeft!==null&&minLeft<=5?'danger':minLeft!==null&&minLeft<=20?'warn':''}" ${act('usage')} title="${h(usageTip?`多引擎剩余额度（${usageTip}）与 API 消耗`:'查看多 Agent 额度与 API 消耗')}">${icon||I('Activity',16)}</button>
    ${modeControl(s)}
    ${can?B('stop','Square','停止本轮','','stop'):''}
    ${B('send','ArrowUp',s.memo?'保存备忘':can?'补充要求':'发送','','send','',19)}
@@ -113,32 +114,41 @@ export function progress(run) {
   return `<div class="run-block"><button class="run-link ${!ok&&!active?'warn':''}" ${act('show-run',run.id)}>${waiting?I('CircleHelp',15,'warn'):active?I('LoaderCircle',15,'spin'):I(ok?'CircleCheck':'TriangleAlert',15)}
    <span class="clip">${h(summary+meta)}</span>${I('ChevronRight',13)}</button>${steps}</div>`;
 }
-export function message(s,m,last) {
+export function message(s,m,last,activeRun=null) {
  const mine=m.sender==='user',memo=m.kind==='memo',who=m.display_name||({user:'你',antigravity:'Antigravity',codex:'Codex',system:'协作室'})[m.sender]||m.sender;
  const first=!mine && (last?.sender!==m.sender||last?.participant_id!==m.participant_id||last?.run_id!==m.run_id);
  const kind=mine?'mine':m.sender==='system'?'system-msg':'agent';
  const marked=s.thread?.bookmarks?.includes(m.id);
  const canFork=m.sender!=='system';
- const actions=B('copy','CopyClean','复制消息',m.id,'msg-act','',14)
-   +(canFork?B('fork','ForkBranch','从此处分支新会话',m.id,'msg-act','',14):'')
-   +B('quote','QuoteClean','引用回复',m.id,'msg-act','',14)
-   +B('bookmark',marked?'BookmarkSolid':'Bookmark',marked?'取消书签':'添加书签',m.id,'msg-act '+(marked?'accent':''),'',14)
-   +(m.task_id?B('task','ListChecks','查看活动详情',m.task_id,'msg-act','',14):'');
+ const isRunningMine=mine&&!memo&&m.kind!=='supplement'&&!!activeRun&&['running','attention'].includes(activeRun.status)&&m.run_id===activeRun.id;
+ const isEditing=mine&&s.editingMsgId===m.id;
+ const actions=mine
+   ? B('copy','CopyClean','复制消息',m.id,'msg-act','',14)
+     +(isRunningMine
+       ? `<button type="button" class="msg-recall-btn" ${act('recall-edit',m.id)} title="停止正在进行的任务并将消息撤回到输入框重新编辑">${I('RotateCcw',13)}<span>撤回重编</span></button>`
+       : B('edit-msg','Pencil',memo?'编辑备忘':'编辑并重新发送',m.id,'msg-act','',14))
+   : B('copy','CopyClean','复制消息',m.id,'msg-act','',14)
+     +(canFork?B('fork','ForkBranch','从此处分支新会话',m.id,'msg-act','',14):'')
+     +B('quote','QuoteClean','引用回复',m.id,'msg-act','',14)
+     +B('bookmark',marked?'BookmarkSolid':'Bookmark',marked?'取消书签':'添加书签',m.id,'msg-act '+(marked?'accent':''),'',14)
+     +(m.task_id?B('task','ListChecks','查看活动详情',m.task_id,'msg-act','',14):'');
  const raw=m.summary||m.title||'';
  const titleLine=!mine&&m.title&&m.summary&&m.title.trim()!==m.summary.trim()&&!m.summary.trim().startsWith('#')?`<div class="msg-title">${h(m.title)}</div>`:'';
  const metaLines=!mine&&(m.verification||m.next_step)?`<div class="msg-meta">${m.verification?`<div><b>核验与变更</b><div class="prose">${prose(m.verification)}</div></div>`:''}${m.next_step?`<div><b>下一步</b><div class="prose">${prose(m.next_step)}</div></div>`:''}</div>`:'';
- const long=raw.length>3200 || raw.split('\n').length>68;
+ const long=!isEditing&&(raw.length>3200 || raw.split('\n').length>68);
  const quotesHtml=Array.isArray(m.quotes)&&m.quotes.length
   ? `<div class="msg-quotes">${m.quotes.map(q=>`<details class="msg-quote-item"><summary>${I('Quote',12)}<span class="clip">${h(q.author?q.author+'：':'')}${h(String(q.excerpt||'').replace(/\s+/g,' ').slice(0,72))}</span>${q.comment?'<em class="quote-has-note">含批注</em>':''}</summary><div class="msg-quote-body"><p>${h(q.excerpt)}</p>${q.comment?`<small>批注：${h(q.comment)}</small>`:''}</div></details>`).join('')}</div>`
   : '';
- return `<article class="message ${kind} ${memo?'memo':''} ${!mine&&!first?'continued':''}" data-msg="${h(m.id)}">
+ const bodyHtml=isEditing
+  ? `<div class="msg-edit-box"><textarea id="msg-edit-input" data-msg="${h(m.id)}" rows="3" aria-label="编辑消息内容">${h(raw)}</textarea><div class="msg-edit-foot"><span class="msg-edit-tip">${memo?'仅在当前会话原地更新备忘':'保存后将从此处开启新分支重新发送，原历史完整保留'}</span><div class="msg-edit-acts"><button type="button" class="msg-edit-cancel" ${act('edit-msg-cancel')}>取消</button><button type="button" class="msg-edit-save" ${act('edit-msg-save',m.id)}>${memo?'保存备忘':'重新发送'}</button></div></div></div>`
+  : `${titleLine}<div class="${mine?'bubble':'prose'} ${long?'long':''}">${mine?h(raw):prose(raw)}</div>${long?B('expand','ChevronDown','展开全文',m.id,'text-link','展开全文'):''}`;
+ return `<article class="message ${kind} ${memo?'memo':''} ${isRunningMine?'running-mine':''} ${isEditing?'editing-mine':''} ${!mine&&!first?'continued':''}" data-msg="${h(m.id)}">
   ${first?`<header>${m.sender==='system'?logo(18):avatar(m,21,s)}<b>${h(who)}</b>${m.model?`<span class="model-hint clip">${h(m.model)}</span>`:''}</header>`:''}
   ${memo?`<div class="memo-mark">${I('StickyNote',13)} 仅备忘</div>`:''}
   ${quotesHtml}
   ${m.attachments?.length?`<div class="file-chips">${m.attachments.map(a=>typeof a==='object'?B('preview','FileText',a.name,a.id,'chip',a.name):'').join('')}</div>`:''}
-  ${titleLine}<div class="${mine?'bubble':'prose'} ${long?'long':''}">${mine?h(raw):prose(raw)}</div>
-  ${long?B('expand','ChevronDown','展开全文',m.id,'text-link','展开全文'):''}
+  ${bodyHtml}
   ${metaLines}
   ${!mine?(m.files||[]).slice(0,4).map(f=>fileLine(f)).join(''):''}
-  <footer><time>${shortTime(m.timestamp)}</time>${actions}</footer></article>`;
+  ${isEditing?'':`<footer><time>${shortTime(m.timestamp)}</time>${m.edited_at?'<span class="msg-edited-tag">已编辑</span>':''}${actions}</footer>`}</article>`;
 }

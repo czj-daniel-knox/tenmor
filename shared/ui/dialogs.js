@@ -16,6 +16,7 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
  s.closeAll=()=>{s.closeMenu();extra.replaceChildren();s.extraDialog='';s.closeDialog();};
  s.dialog=(name,title,body,opt={})=>{
    s.closeMenu();
+   if(!opt.keep)$('#toast')?.classList.remove('show');
    const box=opt.extra?extra:layer;
    if(!s.modal)s.returnFocus=document.activeElement;
    if(opt.extra)s.extraDialog=name;
@@ -55,19 +56,22 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
    s.dialog('prefs-window','',preferences(s,key),{keep});
    s.modal='prefs';
    if(key==='storage'&&!s.storage)s.api('storage').then(data=>{s.storage=data;if(s.modal==='prefs'&&s.prefKey==='storage')s.prefs('storage');}).catch(s.fail);
+   if(key==='tools'&&!s.localTools)s.api('tools.list').then(data=>{s.localTools=data;if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');}).catch(s.fail);
    if(key==='usage'&&!s.usageRequested)s.refreshUsage().catch(s.fail);
  };
  s.refreshUsage=async(force=false)=>{
    s.usageRequested=true;s.usageLoading=true;
    if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
-   if(s.modal==='usage')s.dialog('usage','用量与额度',usage(s),{keep:true});
+   if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
    try{
-     const result=await s.api('usage',{force});
-     s.usage=result.items;
+     const result=await s.api('usage',{force,range:s.ledgerRange||'week'});
+     s.usage=result.items||[];
+     s.usageDetail=result;
+     if(result.ledger?.range===(s.ledgerRange||'week'))s.ledger=result.ledger;
    }finally{
      s.usageLoading=false;
      if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
-     if(s.modal==='usage')s.dialog('usage','用量与额度',usage(s),{keep:true});
+     if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
      s.compose();
    }
  };
@@ -175,7 +179,10 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
  s.saveConnection=async form=>{
    const {id,kind}=form.dataset;
    const env=$('#connection-electron-node')?.checked?{ELECTRON_RUN_AS_NODE:'1'}:{};
+   const pIn=$('#connection-price-in')?.value, pOut=$('#connection-price-out')?.value, pCache=$('#connection-price-cache')?.value, pCur=$('#connection-price-cur')?.value;
+   const pricing=kind==='api'?((pIn||pOut)?{inputPer1M:Number(pIn||0),outputPer1M:Number(pOut||0),...(pCache!==''&&pCache!=null?{cachePer1M:Number(pCache)}:{}),currency:pCur||'CNY'}:null):undefined;
    const connection={id:id||undefined,kind,name:$('#connection-name')?.value,url:$('#connection-url')?.value,secret:$('#connection-key')?.value,
+     ...(pricing!==undefined?{pricing}:{}),
      executable:$('#connection-exe')?.value,args:$('#connection-args')?.value.split('\n').map(s=>s.trim()).filter(Boolean),
      ...(kind==='acp'?{env}:{}),transport:$('input[name=transport]:checked')?.value};
    await s.api('connection.save',{connection});s.closeDialog();await s.reload();s.prefs('connections');s.notice('连接已保存');
@@ -213,6 +220,14 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
      const menu=$('.popover.permission');
      if(menu) menu.innerHTML=permissionMenu(s);
      s.notice('已更新该成员权限策略');
+   }catch(err){s.fail(err);}
+ });
+ layer.addEventListener('change',async e=>{
+   const ruleSel=e.target.closest('select[data-tool-rule]');
+   if(!ruleSel)return;
+   try{
+     s.localTools=await s.api('tools.save',{overrides:{[ruleSel.dataset.toolRule]:ruleSel.value}});
+     s.notice('已更新默认本地打开器');
    }catch(err){s.fail(err);}
  });
  for(const [key]of settings)s.a['prefs-'+key]=()=>s.prefs(key);
@@ -313,8 +328,73 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
   switch:v=>s.saveConfig({[v]:!s.config[v]}),
   'restore-width':()=>{s.save('left',236);s.save('right',384);s.layout();},
   'open-storage':folder=>s.api('system.open',{folder}),
-  usage:()=>{s.dialog('usage','用量与额度',usage(s));if(!s.usageRequested)s.refreshUsage().catch(s.fail);},
+  usage:()=>{s.dialog('usage','多 Agent 额度与 API 消耗',usage(s));if(!s.usageRequested)s.refreshUsage().catch(s.fail);},
   'reload-usage':()=>s.refreshUsage(true),
+  'usage-tab':tab=>{
+    s.usageTab=tab;
+    if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
+    if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
+  },
+  'ledger-range':async range=>{
+    s.ledgerRange=range;
+    const ledger=await s.api('usage.ledger',{range});
+    if(s.ledgerRange!==range)return;
+    s.ledger=ledger;
+    if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
+    if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
+  },
+  'tool-add':()=>{
+    s.dialog('tool-add','添加自定义本地专业应用',
+      `<label>应用名称${textInput('tool-name','如：Photoshop / Audition / Typora')}</label>
+      <label>可执行程序 (.exe)<div class="exe-pick-row">${textInput('tool-exe','本机应用完整路径')}${B('pick-tool-exe','FolderOpen','浏览选择','','outline compact','浏览…')}</div></label>
+      <p class="hint">仅用于「外部打开」指定产物，不会赋予 Agent 任意命令执行权限。</p>
+      <div class="buttons">${B('close-dialog','','取消','','outline','取消')}${B('tool-save-custom','Check','保存应用','','primary','保存应用')}</div>`,
+      {extra:true,focus:'#tool-name'});
+  },
+  'pick-tool-exe':async()=>{
+    const files=await s.pickLocalFiles({multi:false,title:'选择本地专业应用 (.exe)'});
+    if(files?.[0]&&$('#tool-exe')) $('#tool-exe').value=files[0];
+  },
+  'tool-save-custom':async()=>{
+    const name=$('#tool-name')?.value?.trim(), executable=$('#tool-exe')?.value?.trim();
+    if(!name||!executable)return s.notice('请填写应用名称与程序路径');
+    s.localTools=await s.api('tools.save',{addApp:{name,executable}});
+    s.closeDialog();
+    if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');
+    s.notice(`已登记本地应用 ${name}`);
+  },
+  'tool-del':async id=>{
+    s.localTools=await s.api('tools.save',{removeAppId:id});
+    if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');
+    s.notice('已移除自定义应用');
+  },
+  playbooks:async()=>{
+    const list=await s.api('playbooks.list');
+    s.playbooks=list;
+    s.dialog('playbooks','协作剧本模板',
+      `<p class="hint">选择一套结构化协作模板并输入本次主题，一键填入多 Agent 分工与验收指令。</p>
+      <label>本次任务主题（可选）${textInput('pb-topic','如：撰写 2026 Q4 行业分析报告 / 制作 60 秒产品介绍视频')}</label>
+      <div style="margin-top:10px">${list.map(pb=>`<div class="pb-card">
+        <div class="pb-card-head"><strong>${h(pb.name)}</strong><span class="grow"></span>${!pb.builtin?B('pb-del','Trash2','删除剧本',pb.id,'tiny','',13):''}${B('pb-use','ArrowUp','套用此剧本到输入框',pb.id,'outline compact','套用剧本',13)}</div>
+        ${pb.description&&!pb.description.includes('→')?`<p>${h(pb.description)}</p>`:''}
+        <div class="pb-steps-mini">${(pb.steps||[]).map((st,i)=>`<span>${i+1}. ${h(st.title)}</span>`).join('')}</div>
+      </div>`).join('')}</div>`,
+      {focus:'#pb-topic'});
+  },
+  'pb-use':async pbId=>{
+    const topic=$('#pb-topic')?.value?.trim()||'';
+    const id=s.id;
+    const res=await s.api('playbooks.render',{playbook_id:pbId,topic});
+    if(s.id!==id||s.modal!=='playbooks')return;
+    s.closeDialog();
+    const ed=$('#composer');
+    if(ed){ed.value=ed.value.trim()?ed.value+'\n\n'+res.text:res.text;s.compose();s.draft();ed.focus();}
+    s.notice('已套用协作剧本到输入框，确认或微调后即可发送');
+  },
+  'pb-del':async pbId=>{
+    await s.api('playbooks.remove',{playbook_id:pbId});
+    await s.a.playbooks();
+  },
   permission:(_,el)=>s.pop(el,permissionMenu(s),'permission'),
   strategy:(_,el)=>s.pop(el,strategyMenu(s),'strategy-menu'),
   'set-strategy':async strategy=>{await s.ensure();await s.patch(s.id,{strategy});if(s.busy)s.notice('协作方式从下一轮生效');},
