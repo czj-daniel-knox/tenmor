@@ -106,8 +106,9 @@ export async function mount(bridge) {
   shell.classList.toggle('has-panel',!!s.panel);
   shell.classList.toggle('blank',!s.messages.length&&!s.runs.length);
   shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',236)),Math.max(204,innerWidth*.28))+'px');
-  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(236,innerWidth*.22)+460:420));
-  const rightW=Math.min(Math.max(310,saved('right',384)),maxRight);
+  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(236,innerWidth*.22)+420:360));
+  const preferredRight=s.wbWide&&s.panel==='files'?Math.min(680,maxRight):saved('right',384);
+  const rightW=Math.min(Math.max(310,preferredRight),maxRight);
   shell.style.setProperty('--right',rightW+'px');
   const dock=$('#approval-dock');
   if(dock) dock.style.right=(s.panel&&!narrow?rightW+18:18)+'px';
@@ -196,7 +197,7 @@ export async function mount(bridge) {
    s.extra=[];
    s.clearSelectionUi?.();
    if(s.id){const a=s.readAnchor();if(a)positions.set(s.id,a);else positions.delete(s.id);}
-   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
+   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.workbench=null;s.wbAnnDraft={};s.wbWide=false;s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
    if(s.panel==='viewer') s.panel=s.lastPanel||'';
    if(s.small) {s.panel='';s.navOpen=false;}
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';
@@ -245,6 +246,10 @@ export async function mount(bridge) {
    s.threads=data.threads;s.connections=data.connections;s.config=data.config;s.workspaces=data.workspaces;s.projects=data.projects||[];s.watches=data.watches;
    if(Array.isArray(data.pending))s.pending=data.pending;
    if(data.usage?.length)s.usage=data.usage;
+   if(data.usageDetail)s.usageDetail=data.usageDetail;
+   if(data.ledger)s.ledger=data.ledger;
+   if(data.localTools)s.localTools=data.localTools;
+   if(Array.isArray(data.playbooks))s.playbooks=data.playbooks;
    s.applyTheme();
    if(!s.id||data.room?.thread.thread_id!==s.id) s.showRoom(data.room);
    else {
@@ -264,6 +269,8 @@ export async function mount(bridge) {
    if(type==='config'){s.config=d.config;s.applyTheme();s.compose();return;}
    if(type==='watches'){s.watches=d.watches;if(s.panel==='activity')s.drawPanel();return;}
    if(type==='projects'){s.projects=d.projects||[];s.drawNav();return;}
+   if(type==='tools'){s.localTools=d.localTools;if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');return;}
+   if(type==='playbooks'){s.playbooks=d.playbooks||[];return;}
    if(type==='thread'){s.refreshThreads(d.thread);return;}
    if(type==='external'){
      if(id!==s.id&&!s.threads.some(t=>t.thread_id===id))s.reload().catch(s.fail);
@@ -282,7 +289,17 @@ export async function mount(bridge) {
    if(id!==s.id||!s.room)return;
    if(type==='review'){
      s.room.annotations=d.annotations||[];
-     if(s.panel==='diff')s.drawPanel();
+     if(s.panel==='diff'||s.panel==='files')s.drawPanel();
+     return;
+   }
+   if(type==='artifacts'){
+     if(s.workbench) s.workbench.registered=d.artifacts||[];
+     if(s.panel==='files') s.drawPanel();
+     return;
+   }
+   if(type==='manifest'){
+     if(s.workbench) s.workbench.manifest=d.manifest||{items:[],note:''};
+     if(s.panel==='files') s.drawPanel();
      return;
    }
    if(type==='message'){

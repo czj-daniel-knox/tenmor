@@ -1,6 +1,7 @@
 import {usageNote} from './controls.js';
 import {act,B,I,row,h,base,when,shortTime,avatar,prose,highlightCode,label,modelFull,elapsed,empty,bytes,workspaceDirs} from './kit.js';
 import {fileLine} from './chat.js';
+import {workbenchPanel} from './workbench.js';
 
 export const tabs=[['activity','活动'],['diff','变更'],['files','产物'],['context','上下文'],['side','追问']];
 export function panelHead(s) {
@@ -33,18 +34,40 @@ function evidenceCard(run) {
  const ev=run?.evidence;
  if(!ev||!ev.total_tasks)return '';
  const done=!['running','attention'].includes(run.status);
- const icon=ev.verified?'CircleCheck':ev.unverified_items?.length?'TriangleAlert':done?'ListChecks':'LoaderCircle';
- const cls=ev.verified?'ready':ev.unverified_items?.length?'warn':'accent';
- const title=ev.verified?'交付已核验':done?(ev.unverified_items?.length?'存在待核验项':'本轮交付概要'):'协作执行中';
+ const vState=ev.verification_state||(ev.verified?'passed':'unverified');
+ const rState=ev.review_state||'not_applicable';
+ const icon=vState==='passed'?'CircleCheck':vState==='failed'?'TriangleAlert':vState==='stale'?'RefreshCw':done?'ListChecks':'LoaderCircle';
+ const cls=vState==='passed'?'ready':vState==='failed'||vState==='stale'||ev.unverified_items?.length?'warn':'accent';
+ const title=vState==='passed'?'交付已验收通过':vState==='failed'?'交付验收未通过':vState==='stale'?'产物已变更，需重新验收':done?'本轮交付概要（待验收）':'协作执行中';
+ const execBadge=ev.execution_state==='completed'?`<span class="ev-badge ok">${I('Check',11)}已完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`
+   :ev.execution_state==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}失败 ${ev.failed_tasks} · 完成 ${ev.completed_tasks}/${ev.total_tasks}</span>`
+   :`<span class="ev-badge warn">${I('Clock',11)}完成 ${ev.completed_tasks}/${ev.total_tasks}${ev.blocked_tasks?' · 受阻 '+ev.blocked_tasks:''}</span>`;
+ const reviewBadge=rState==='approved'?`<span class="ev-badge ok">${I('Check',11)}主控已审阅</span>`
+   :rState==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}终审发现问题</span>`
+   :rState==='pending'?`<span class="ev-badge warn">${I('Clock',11)}待主控审阅</span>`
+   :`<span class="ev-badge">无独立终审</span>`;
+ const verifyBadge=vState==='passed'?`<span class="ev-badge ok">${I('CircleCheck',11)}${ev.human_signoff?.status==='approved'?'人工确认通过':'核验通过'}${ev.commands_run?` · 命令 ${ev.commands_run}`:''}</span>`
+   :vState==='failed'?`<span class="ev-badge fail">${I('TriangleAlert',11)}${ev.human_signoff?.status==='rejected'?'人工已退回':'检查失败'}${ev.commands_failed?` (${ev.commands_failed})`:''}</span>`
+   :vState==='stale'?`<span class="ev-badge warn">${I('RefreshCw',11)}产物已更新，旧验收失效</span>`
+   :vState==='pending'?`<span class="ev-badge warn">${I('Clock',11)}存在待核实项</span>`
+   :`<span class="ev-badge">待人工确认或命令验证</span>`;
  return `<section class="evidence-card">
    <div class="evidence-head">${I(icon,15,cls+(done?'':' spin'))}<span>${h(title)}</span></div>
-   <div class="evidence-metrics">
-     <span class="evidence-pill ${ev.completed_tasks===ev.total_tasks?'ok':''}">${I('Check',12)}完成 ${ev.completed_tasks}/${ev.total_tasks}</span>
-     ${ev.commands_run?`<span class="evidence-pill ${ev.commands_failed?'warn':'ok'}">${I('Terminal',12)}命令 ${ev.commands_run}${ev.commands_failed?' · 失败 '+ev.commands_failed:''}</span>`:''}
-     ${ev.files_touched?.length?`<span class="evidence-pill">${I('FileCode',12)}涉及 ${ev.files_touched.length} 文件</span>`:''}
+   <div class="evidence-tri">
+     <div class="evidence-row"><b>任务执行</b>${execBadge}</div>
+     <div class="evidence-row"><b>主控审阅</b>${reviewBadge}</div>
+     <div class="evidence-row"><b>实际验收</b>${verifyBadge}</div>
+   </div>
+   <div class="evidence-metrics" style="margin-top:6px">
+     ${ev.files_touched?.length?`<span class="evidence-pill">${I('FileCode',12)}涉及 ${ev.files_touched.length} 产物</span>`:''}
      ${run.contextFields?.length?`<span class="evidence-pill">${I('BookOpen',12)}已引用状态卡</span>`:''}
    </div>
    ${ev.unverified_items?.length?`<ul class="evidence-list">${ev.unverified_items.slice(0,4).map(x=>`<li>${h(x)}</li>`).join('')}</ul>`:''}
+   ${done?`<div class="evidence-signoff">
+     ${B('run-signoff-ok','Check','人工确认本轮产物验收通过',run.id,ev.human_signoff?.status==='approved'?'compact accent':'compact outline','确认验收',12)}
+     ${B('run-signoff-reject','RotateCcw','退回本轮成果并记录意见',run.id,'compact outline','退回修订',12)}
+     ${ev.files_touched?.length?B('files','Layers','去产物工作台审阅',run.id,'compact','打开产物',12):''}
+   </div>`:''}
  </section>`;
 }
 
@@ -71,12 +94,7 @@ export function activity(s) {
 }
 
 export function filePanel(s) {
- const files=[...new Set([...s.tasks().flatMap(t=>t.files||[]),...(s.room?.context?.modified_files||[]),...s.messages.flatMap(m=>m.files||[])])];
- const focusFiles=s.thread?.project_files||[];
- const attached=[...new Map(s.messages.flatMap(m=>m.attachments||[]).filter(v=>v?.id).map(v=>[v.id,v])).values()];
- return `<div class="panel-pad">${focusFiles.length?'<h4>项目焦点文件 · '+focusFiles.length+'</h4>'+focusFiles.map(f=>fileLine(f)).join(''):''}
-  <h4>关联文件 · ${files.length}</h4>${files.length?files.map(f=>fileLine(f)).join(''):empty('FileText','还没有关联文件','成员公开报告的文件会显示在此处。')}
-  ${attached.length?'<h4>会话附件</h4>'+attached.map(a=>row('preview','Paperclip',a.name,a.id,'<small>'+bytes(a.bytes)+'</small>')).join(''):''}</div>`;
+ return workbenchPanel(s);
 }
 
 /**
@@ -438,7 +456,9 @@ export function detail(s,t) {
   ${!t.handoff&&t.dependencies?.length?'<p class="hint">依赖 '+t.dependencies.map(h).join('、')+'</p>':''}
   ${t.sent?.length?'<p class="hint">收到的材料 · '+t.sent.map(f=>h(f.name)).join('、')+'</p>':''}</details></div>
  ${handoffLinks(t)}
- ${items.length?`<div class="detail-section"><h4>执行活动 · ${items.length}</h4><div class="timeline">${items.map(e=>{
+ ${items.length?`<div class="detail-section"><h4>执行活动 · ${t.events_total||items.length}</h4>
+  ${t.events_has_more?`<div style="margin-bottom:6px">${B('detail-more','History','加载更早的活动记录',String(t.events_next_before||''),'compact outline',`加载更早记录（剩余 ${t.events_next_before} 条）`,13)}</div>`:''}
+  <div class="timeline">${items.map(e=>{
    const cls=e.status==='failed'||e.kind==='error'?'err':e.kind==='commandExecution'?'cmd':e.kind==='fileChange'?'edit':'';
    return `<div class="step ${cls}">${I(e.status==='running'?'Clock':e.kind==='error'?'TriangleAlert':e.kind==='commandExecution'?'Terminal':e.kind==='fileChange'?'Pencil':'Check',14)}
    <div class="grow">${e.output?`<details data-key="${h(e.id)}"><summary>${h(e.title)}</summary><pre>${h(e.output)}</pre></details>`:h(e.title)}</div><time>${shortTime(e.at)}</time></div>`;

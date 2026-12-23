@@ -67,7 +67,7 @@ export function header(s) {
   <div class="head-tools">${s.plugin?'':people}${B('outline','History','会话目录','','outline-open','',17)}${B('activity','ListChecks','活动','','head-tab '+(s.panel==='activity'?'selected':''),s.plugin?'':'活动',17)}
   ${count?`<span class="badge">${count}</span>`:''}
   ${s.plugin?B('desktop','ExternalLink','打开独立窗口')+B('more','Ellipsis','更多操作'):
-   B('diff','FileDiff','变更','','head-tab '+(s.panel==='diff'?'selected':''),'变更',16)+B('toggle-panel','PanelRight',s.panel?'收起侧栏':'打开侧栏')}</div>`;
+   B('files','Layers','产物工作台','','head-tab '+(s.panel==='files'?'selected':''),'产物',16)+B('diff','FileDiff','变更','','head-tab '+(s.panel==='diff'?'selected':''),'变更',16)+B('toggle-panel','PanelRight',s.panel?'收起侧栏':'打开侧栏')}</div>`;
 }
 export function toolbar(s) {
  const p=s.lead, c=s.conn(p);
@@ -82,9 +82,10 @@ export function toolbar(s) {
    ${effort?'<small>'+h(effortLabel(m,effort))+'</small>':''}${I('ChevronDown',12)}</button>
    ${B('members','Users','选择成员','','compact members-btn','成员')}
    ${strategyButton(s)}
+   ${B('playbooks','BookOpen','协作剧本模板','','compact','剧本',15)}
    </div>
    <div class="compose-right">
-   ${s.usage?.length?`<button class="icon-btn meter" ${act('usage')} title="查看多引擎剩余额度（${h(usageTip)}）">${icon}</button>`:''}
+   <button type="button" class="icon-btn meter ${minLeft!==null&&minLeft<=5?'danger':minLeft!==null&&minLeft<=20?'warn':''}" ${act('usage')} title="${h(usageTip?`多引擎剩余额度（${usageTip}）与 API 消耗`:'查看多 Agent 额度与 API 消耗')}">${icon||I('Activity',16)}</button>
    ${modeControl(s)}
    ${can?B('stop','Square','停止本轮','','stop'):''}
    ${B('send','ArrowUp',s.memo?'保存备忘':can?'补充要求':'发送','','send','',19)}

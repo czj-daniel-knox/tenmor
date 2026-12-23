@@ -1,0 +1,371 @@
+import { lab } from './lab.mjs';
+import { chromium, click, see } from './browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+
+const shotDir = process.env.UX_SHOT_DIR || path.join(process.cwd(), 'temp', 'ux-shots');
+fs.mkdirSync(shotDir, { recursive: true });
+const shot = (page, name) => page.screenshot({ path: path.join(shotDir, `${name}.png`), animations: 'disabled' });
+
+/** 合成一张合法的彩色 640x360 PNG 架构演示图（零第三方依赖） */
+function makeDemoPng(width = 640, height = 360) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, 'ascii');
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([t, data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body), 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  const drawRect = (x0, y0, w, h, r, g, b) => {
+    for (let y = Math.max(0, y0); y < Math.min(height, y0 + h); y += 1) {
+      const row = y * (width * 3 + 1);
+      for (let x = Math.max(0, x0); x < Math.min(width, x0 + w); x += 1) {
+        const idx = row + 1 + x * 3;
+        raw[idx] = r; raw[idx + 1] = g; raw[idx + 2] = b;
+      }
+    }
+  };
+  // 柔和渐变背景
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (width * 3 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const idx = row + 1 + x * 3;
+      raw[idx] = Math.round(238 - (y / height) * 18);
+      raw[idx + 1] = Math.round(244 - (x / width) * 10);
+      raw[idx + 2] = 252;
+    }
+  }
+  // 三个抽象模块卡片 + 连线，模拟系统架构图
+  drawRect(44, 52, 165, 110, 72, 118, 255);
+  drawRect(52, 60, 149, 94, 255, 255, 255);
+  drawRect(238, 120, 165, 120, 139, 92, 246);
+  drawRect(246, 128, 149, 104, 255, 255, 255);
+  drawRect(432, 52, 165, 110, 16, 185, 129);
+  drawRect(440, 60, 149, 94, 255, 255, 255);
+  drawRect(209, 105, 29, 6, 99, 102, 241);
+  drawRect(403, 105, 29, 6, 16, 185, 129);
+  drawRect(72, 256, 496, 56, 226, 232, 240);
+  drawRect(76, 260, 488, 48, 255, 255, 255);
+  const idat = zlib.deflateSync(raw);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** 合成一段标准 3 秒 440Hz PCM WAV 音频 */
+function makeDemoWav(seconds = 3, sampleRate = 8000) {
+  const numSamples = seconds * sampleRate;
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+  for (let i = 0; i < numSamples; i += 1) {
+    const val = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 9000);
+    buf.writeInt16LE(val, 44 + i * 2);
+  }
+  return buf;
+}
+
+const env = await lab();
+const room = env.store.getThread(env.id);
+const ws = room.workspace;
+
+// 准备多模态工作区产物
+fs.mkdirSync(path.join(ws, '报告'), { recursive: true });
+fs.mkdirSync(path.join(ws, '数据'), { recursive: true });
+fs.mkdirSync(path.join(ws, '视觉'), { recursive: true });
+fs.mkdirSync(path.join(ws, '音频'), { recursive: true });
+fs.mkdirSync(path.join(ws, '文档'), { recursive: true });
+
+const mdRel = '报告/2026产品方案.md';
+const mdAbs = path.join(ws, mdRel);
+fs.writeFileSync(mdAbs, '# 榫合 | Tenmor v3.1 方案初稿\n\n- 接入枢纽\n- 协作调度\n');
+env.artifacts.registerFile(env.id, ws, mdRel, { source: 'agent', memberName: 'Antigravity', note: '方案初稿' });
+// 写入第二版以形成快照版本历史
+fs.writeFileSync(mdAbs, '# 榫合 | Tenmor v3.1 正式方案\n\n## 核心目标\n\n把多 Agent 接入、协作调度与多模态产物审阅汇总到一个中控台。\n\n| 支柱 | 关键能力 | 状态 |\n| --- | --- | --- |\n| 接入枢纽 | ACP / App Server / 桌面插件 / 本地打开器 | 已实现 |\n| 协作调度 | 多目录写锁 / 统一权限门禁 / 协作剧本 | 已实现 |\n| 产物工作台 | 图片框选 / 音视频流 / 版本快照 / 素材清单 | 已实现 |\n');
+env.artifacts.registerFile(env.id, ws, mdRel, { source: 'agent', memberName: 'Codex', note: '补充三大支柱对照表' });
+
+const csvRel = '数据/季度指标.csv';
+fs.writeFileSync(path.join(ws, csvRel), '季度,活跃会话,多Agent协作率,平均验收耗时(分),API估算成本(元)\n2026 Q1,148,42%,14.5,18.20\n2026 Q2,286,58%,11.2,24.60\n2026 Q3,432,71%,8.4,31.15\n2026 Q4,615,84%,6.1,36.80\n');
+env.artifacts.registerFile(env.id, ws, csvRel, { source: 'agent', memberName: 'Codex', note: '季度指标导出' });
+
+const pngRel = '视觉/架构蓝图.png';
+fs.writeFileSync(path.join(ws, pngRel), makeDemoPng(640, 360));
+env.artifacts.registerFile(env.id, ws, pngRel, { source: 'agent', memberName: 'Antigravity', note: '系统架构示意草图' });
+
+const wavRel = '音频/开场旁白.wav';
+fs.writeFileSync(path.join(ws, wavRel), makeDemoWav(3, 8000));
+env.artifacts.registerFile(env.id, ws, wavRel, { source: 'agent', memberName: 'Antigravity', note: '开场旁白试听轨' });
+
+const docxRel = '文档/项目汇报.docx';
+fs.writeFileSync(path.join(ws, docxRel), Buffer.from('PK\x03\x04demo-docx-placeholder'));
+env.artifacts.registerFile(env.id, ws, docxRel, { source: 'user', memberName: '用户', note: '正式汇报 Word 文档' });
+
+// 写入真实结构的 UsageLedger 记录（含 API 单价计费）
+env.usageLedger.record({
+  threadId: env.id,
+  connectionId: 'antigravity', connectionName: 'Antigravity', kind: 'antigravity',
+  model: 'gemini-4-neon',
+  usage: { inputTokens: 14200, cachedInputTokens: 6400, outputTokens: 3180, totalTokens: 17380 },
+});
+env.usageLedger.record({
+  threadId: env.id,
+  connectionId: 'codex', connectionName: 'Codex', kind: 'codex',
+  model: 'gpt-6.3-astra',
+  usage: { inputTokens: 21500, cachedInputTokens: 12000, outputTokens: 4250, totalTokens: 25750 },
+});
+env.usageLedger.record({
+  threadId: env.id,
+  connectionId: 'api-chat', connectionName: 'DeepSeek', kind: 'api',
+  model: 'deepseek-chat',
+  usage: { inputTokens: 185000, cachedInputTokens: 92000, outputTokens: 28000, totalTokens: 213000 },
+  pricing: { inputPer1M: 2, outputPer1M: 8, cachePer1M: 0.5, currency: 'CNY' },
+});
+
+const browser = await chromium.launch({
+  ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}),
+  headless: true,
+  args: ['--disable-background-networking', '--disable-extensions'],
+});
+const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+page.setDefaultTimeout(6500);
+const pageErrors = [];
+const consoleErrors = [];
+page.on('pageerror', (e) => pageErrors.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+
+// 拦截外部请求；同时为 /api/usage 提供真实多 Agent 订阅额度演示数据（覆盖 Codex + Antigravity + DeepSeek 余额 + 真实账本）
+const nowSec = Math.floor(Date.now() / 1000);
+await page.route('**/*', async (route) => {
+  const url = route.request().url();
+  if (!url.startsWith(env.url + '/')) return route.abort();
+  if (url.endsWith('/api/usage')) {
+    const ledger = env.usageLedger.summarize('week');
+    const mockUsage = {
+      items: [
+        { provider: 'codex', source: 'App Server', label: '5 小时窗口', minutes: 300, used: 24, resets: nowSec + 3600 * 3 },
+        { provider: 'codex', source: 'App Server', label: '每周窗口', minutes: 10080, used: 38, resets: nowSec + 86400 * 4 },
+        { provider: 'antigravity', source: 'Antigravity CLI', label: 'Gemini Neon / Pro', minutes: 300, used: 18, resets: nowSec + 3600 * 4 },
+        { provider: 'antigravity', source: 'Antigravity CLI', label: 'Claude Opus / Sonnet', minutes: 300, used: 45, resets: nowSec + 3600 * 2 },
+      ],
+      providers: [
+        {
+          provider: 'codex', name: 'Codex', kind: 'codex', status: 'ok', source: 'App Server',
+          buckets: [
+            { provider: 'codex', label: '5 小时窗口', minutes: 300, used: 24, resets: nowSec + 3600 * 3 },
+            { provider: 'codex', label: '每周窗口', minutes: 10080, used: 38, resets: nowSec + 86400 * 4 },
+          ],
+        },
+        {
+          provider: 'antigravity', name: 'Antigravity', kind: 'antigravity', status: 'ok', source: 'agy usage',
+          buckets: [
+            { provider: 'antigravity', label: 'Gemini Neon / Pro', minutes: 300, used: 18, resets: nowSec + 3600 * 4 },
+            { provider: 'antigravity', label: 'Claude Opus / Sonnet', minutes: 300, used: 45, resets: nowSec + 3600 * 2 },
+          ],
+        },
+        {
+          provider: 'api-chat', name: 'DeepSeek', kind: 'api', status: 'ok', source: '账户余额 API',
+          buckets: [],
+          balance: { available: true, entries: [{ currency: 'CNY', total: 86.45 }] },
+        },
+      ],
+      ledger,
+    };
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockUsage) });
+  }
+  return route.continue();
+});
+
+try {
+  // 1. 打开主界面并执行一轮完整任务以展示三段式交付卡与人工验收按钮
+  await page.goto(env.entry);
+  await page.waitForSelector('#composer');
+  await page.fill('#composer', '检查登录状态为什么会提前失效，修复问题并补上回归测试。');
+  await page.press('#composer', 'Enter');
+  await env.scheduler.settle(env.id);
+  await page.locator('.evidence-card').waitFor();
+  await page.waitForTimeout(350);
+  await shot(page, '01-home-activity-evidence');
+
+  // 点击「确认验收」人工签收按钮，验证三段式状态切换为「交付已验收通过」
+  await click(page, 'run-signoff-ok');
+  await page.locator('.evidence-head').filter({ hasText: '交付已验收通过' }).waitFor();
+  await page.waitForTimeout(200);
+  await shot(page, '01b-evidence-signed-off');
+
+  // 2. 切换到右侧「产物」工作台列表页
+  await page.locator('.panel-head [data-a="tab"][data-v="files"]').click();
+  await page.locator('.wb-file-card').first().waitFor();
+  const cardCount = await page.locator('.wb-file-card').count();
+  assert.ok(cardCount >= 5, `期望至少 5 个产物卡片，实际 ${cardCount}`);
+  await shot(page, '02-workbench-list');
+
+  // 3. 切加宽模式 + 预览 PNG 图片 + 真实拖拽框选 region 批注 + 保存批注
+  await click(page, 'wb-wide');
+  await page.locator('.wb-file-main').filter({ hasText: '架构蓝图.png' }).click();
+  await page.locator('#wb-img').waitFor();
+  assert.ok(await page.locator('#wb-img').evaluate(async (img) => { await img.decode(); return img.naturalWidth === 640; }));
+  const box = await page.locator('#wb-img').boundingBox();
+  assert.ok(box && box.width > 100);
+  await page.mouse.move(box.x + box.width * 0.15, box.y + box.height * 0.18);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.62, { steps: 6 });
+  await page.mouse.up();
+  await page.locator('.wb-region-box').waitFor();
+  await page.fill('#wb-ann-text', '左侧接入枢纽卡片与中间协作层之间的箭头请加粗，并补充标注「统一权限门禁」。');
+  await click(page, 'wb-ann-save');
+  await page.locator('.wb-ann-item').filter({ hasText: '统一权限门禁' }).waitFor();
+  await shot(page, '03-workbench-image-region');
+
+  // 4. 返回列表，预览 WAV 音频 + 验证 Range 206 流式加载 + 标注时间段批注
+  await click(page, 'wb-back');
+  await page.locator('.wb-file-main').filter({ hasText: '开场旁白.wav' }).click();
+  await page.locator('audio#wb-media-player').waitFor();
+  const mediaSrc = await page.locator('audio#wb-media-player').getAttribute('src');
+  assert.ok(mediaSrc && mediaSrc.includes('/api/media/') && !mediaSrc.includes(env.token), '媒体 URL 不得包含主服务 token');
+  const rangeRes = await page.request.get(env.url + mediaSrc, { headers: { Range: 'bytes=0-1023' } });
+  assert.equal(rangeRes.status(), 206);
+  // 模拟拖动播放头后点「标起点 / 标终点」
+  await page.evaluate(() => {
+    const a = document.querySelector('#wb-media-player');
+    Object.defineProperty(a, 'currentTime', { value: 0.8, configurable: true });
+  });
+  await click(page, 'wb-mark-start');
+  await page.evaluate(() => {
+    const a = document.querySelector('#wb-media-player');
+    Object.defineProperty(a, 'currentTime', { value: 2.4, configurable: true });
+  });
+  await click(page, 'wb-mark-end');
+  await page.fill('#wb-ann-text', '00:01–00:02 语速略快，建议放慢 10% 并增加轻柔转场音效。');
+  await click(page, 'wb-ann-save');
+  await page.locator('.wb-ann-item').filter({ hasText: '语速略快' }).waitFor();
+  await shot(page, '04-workbench-audio-timerange');
+
+  // 5a. 预览 Markdown（含版本历史 v2/v1 与快照恢复按钮 + 排版视图）
+  await click(page, 'wb-back');
+  await page.locator('.wb-file-main').filter({ hasText: '2026产品方案.md' }).click();
+  await page.locator('.viewer-md').waitFor();
+  await page.locator('.wb-ver-bar').waitFor();
+  await shot(page, '05a-workbench-markdown-versions');
+
+  // 5b. 预览 CSV 表格
+  await click(page, 'wb-back');
+  await page.locator('.wb-file-main').filter({ hasText: '季度指标.csv' }).click();
+  await page.locator('.wb-csv table').waitFor();
+  await shot(page, '05b-workbench-csv');
+
+  // 5c. 预览 Word 外部打开卡片（应默认显示 Microsoft Word 打开器）
+  await click(page, 'wb-back');
+  await page.locator('.wb-file-main').filter({ hasText: '项目汇报.docx' }).click();
+  await page.locator('.wb-external-card').waitFor();
+  assert.match(await page.locator('.wb-external-card').textContent(), /Microsoft Word/);
+  await shot(page, '05c-workbench-word-opener');
+
+  // 6. 将多个产物加入素材清单，切到「素材清单」子 Tab 并填写角色说明
+  await click(page, 'wb-back');
+  for (const name of ['2026产品方案.md', '架构蓝图.png', '开场旁白.wav']) {
+    const card = page.locator('.wb-file-card').filter({ hasText: name });
+    await card.locator('[data-a="wb-quick-manifest"]').click();
+    await page.waitForTimeout(150);
+  }
+  await page.locator('[data-a="wb-subtab"][data-v="manifest"]').click();
+  await page.locator('.wb-man-row').first().waitFor();
+  assert.equal(await page.locator('.wb-man-row').count(), 3);
+  await page.locator('.wb-man-role').nth(0).fill('核心解说文案');
+  await page.locator('.wb-man-role').nth(1).fill('封面与主视觉架构图');
+  await page.locator('.wb-man-role').nth(2).fill('片头 3 秒旁白配音');
+  await page.fill('#wb-man-note', '请按以上素材顺序合成 60 秒产品介绍视频脚本与分镜表。');
+  await page.waitForTimeout(200);
+  await shot(page, '06-workbench-manifest');
+
+  // 7. 打开多 Agent 额度与 API 消耗中心（双 Tab 分别截图）
+  await click(page, 'usage');
+  await page.locator('.quota-card').first().waitFor();
+  assert.equal(await page.locator('.quota-card').count(), 3);
+  await shot(page, '07-usage-quotas');
+
+  await page.locator('[data-a="usage-tab"][data-v="ledger"]').click();
+  await page.locator('.ledger-table').first().waitFor();
+  await shot(page, '08-usage-ledger');
+  await page.keyboard.press('Escape');
+
+  // 8. 打开设置 → 「本地工具」页签（验证 .md/.tex -> VS Code, .doc/.docx -> Microsoft Word）
+  await click(page, 'settings');
+  await click(page, 'prefs-tools');
+  await page.locator('.tool-rule-row').first().waitFor();
+  const mdTexRuleVal = await page.locator('select[data-tool-rule="markdown_tex"]').inputValue();
+  const wordRuleVal = await page.locator('select[data-tool-rule="word"]').inputValue();
+  assert.equal(mdTexRuleVal, 'vscode');
+  assert.equal(wordRuleVal, 'word');
+  await shot(page, '09-settings-local-tools');
+  await page.keyboard.press('Escape');
+
+  // 9. 打开「协作剧本」弹窗（验证 4 套预置剧本并截屏，再测试套用填入输入框）
+  await click(page, 'playbooks');
+  await page.locator('.pb-card').first().waitFor();
+  assert.equal(await page.locator('.pb-card').count(), 4);
+  await page.fill('#pb-topic', '制作 Tenmor v3.1 产品发布宣传视频与配套白皮书');
+  await shot(page, '10-playbooks-dialog');
+  await page.locator('[data-a="pb-use"]').first().click();
+  await page.locator('.modal.playbooks').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelector('#composer')?.value?.includes('制作 Tenmor v3.1 产品发布宣传视频'));
+  assert.match(await page.inputValue('#composer'), /制作 Tenmor v3\.1 产品发布宣传视频/);
+
+  // 10. 切深色主题并检查「产物工作台」与「多 Agent 额度中心」深色视觉呈现
+  await env.invoke('config', { theme: 'dark' });
+  await page.waitForTimeout(300);
+  await page.locator('[data-a="wb-subtab"][data-v="files"]').click();
+  await page.locator('.wb-file-main').filter({ hasText: '2026产品方案.md' }).click();
+  await page.locator('.viewer-md').waitFor();
+  await shot(page, '11-dark-workbench-md');
+
+  await click(page, 'usage');
+  await page.locator('.ledger-table').first().waitFor();
+  await shot(page, '12a-dark-usage-ledger');
+  await page.locator('[data-a="usage-tab"][data-v="quotas"]').click();
+  await page.locator('.quota-card').first().waitFor();
+  await shot(page, '12b-dark-usage-quotas');
+
+  assert.deepEqual(pageErrors, [], `存在未捕获页面错误: ${pageErrors.join('; ')}`);
+  assert.deepEqual(consoleErrors, [], `存在控制台错误: ${consoleErrors.join('; ')}`);
+  console.log(`HUB E2E 全场景通过！已输出 14 张高清截图至 ${shotDir}`);
+} finally {
+  await browser.close();
+  env.close();
+}

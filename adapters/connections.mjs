@@ -116,6 +116,14 @@ export class Registry {
       const u=endpoint(input.url??c.url);
       check(!c.url||c.url===u,'为保护凭据，变更服务地址时请添加新连接');
       c.url=u;
+      if(input.pricing!==undefined) {
+        if(input.pricing&&typeof input.pricing==='object') {
+          const inR=Number(input.pricing.inputPer1M||0), outR=Number(input.pricing.outputPer1M||0), cacheR=input.pricing.cachePer1M!==undefined&&input.pricing.cachePer1M!==''?Number(input.pricing.cachePer1M):undefined;
+          const cur=String(input.pricing.currency||'USD').trim().toUpperCase().slice(0,8)||'USD';
+          if(inR>0||outR>0) c.pricing={inputPer1M:Math.max(0,inR),outputPer1M:Math.max(0,outR),...(Number.isFinite(cacheR)&&cacheR>=0?{cachePer1M:cacheR}:{}),currency:cur};
+          else delete c.pricing;
+        } else delete c.pricing;
+      }
     } else if(c.kind==='acp') {
       const args=input.args??c.args??[];
       c.executable=validateAcp(input.executable??c.executable,args);

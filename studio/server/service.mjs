@@ -8,6 +8,11 @@ import {Events} from './events.mjs';
 import {Scheduler} from './scheduler.mjs';
 import {ReviewStore} from './review.mjs';
 import {WorktreeManager} from './worktree.mjs';
+import {ArtifactStore} from './artifacts.mjs';
+import {MediaStreamHub} from './media.mjs';
+import {LocalToolsStore} from './local-tools.mjs';
+import {UsageLedger} from './usage-ledger.mjs';
+import {PlaybookStore} from './playbooks.mjs';
 import {APP_VERSION} from '../../shared/version.mjs';
 import {Registry} from '../../adapters/connections.mjs';
 import {Materials} from '../../adapters/api.mjs';
@@ -38,18 +43,25 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
   const events=new Events();
   const registry=custom||new Registry(store,{notify:()=>events.publish('connections','',{connections:registry.list().map(({args,executable,env,...c})=>c)})});
   const materials=new Materials(dataDir),reviews=new ReviewStore(dataDir),worktrees=new WorktreeManager(dataDir),watcher=new CodexWatchManager(store,{pollIntervalMs:5000,codexHome});
-  const scheduler=new Scheduler({store,registry,materials,reviews,worktrees,execute:execute||executor(store,registry),publish:events.publish});
+  const artifacts=new ArtifactStore(dataDir),media=new MediaStreamHub(),localTools=new LocalToolsStore(dataDir),usageLedger=new UsageLedger(dataDir),playbooks=new PlaybookStore(dataDir);
+  const scheduler=new Scheduler({store,registry,materials,reviews,worktrees,artifacts,usageLedger,execute:execute||executor(store,registry),publish:events.publish});
   watcher.relay=(...args)=>scheduler.captureWatch(...args);
-  const invoke=operations({store,registry,scheduler,materials,reviews,worktrees,events,watcher});
+  const invoke=operations({store,registry,scheduler,materials,reviews,worktrees,artifacts,media,localTools,usageLedger,playbooks,events,watcher});
   let lastContact=Date.now(),url='';
   const server=http.createServer(async(req,res)=>{
     try {
       res.setHeader('Cache-Control','no-store');
-      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
       res.setHeader('X-Content-Type-Options','nosniff');
       res.setHeader('Referrer-Policy','no-referrer');
       check(req.headers.host===new URL(url).host && (!req.headers.origin||req.headers.origin===url),'无效来源',403);
       const route=new URL(req.url,url);
+      if((req.method==='GET'||req.method==='HEAD') && route.pathname.startsWith('/api/media/')) {
+        const grantToken=route.pathname.slice('/api/media/'.length);
+        if(!/^[a-f0-9]{48}$/.test(grantToken)) return json(res,404,{error:'无效预览凭证'});
+        lastContact=Date.now();
+        return media.serve(req,res,grantToken);
+      }
       if(req.method==='GET' && route.pathname==='/api/health') return json(res,200,{app:'AgentCollab',version,ok:true,pid:process.pid});
       if(req.method==='GET' && Object.hasOwn(assets,route.pathname)) {
         const file=assets[route.pathname];
@@ -105,7 +117,7 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
       tick();monitor=setInterval(()=>{try {tick();} catch{}},2400);monitor.unref();
     }
   } catch(e){server.close();events.close();throw e;}
-  return {server,url,token,pluginToken,mcpToken,store,events,scheduler,registry,worktrees,invoke,
+  return {server,url,token,pluginToken,mcpToken,store,events,scheduler,registry,worktrees,artifacts,media,localTools,usageLedger,playbooks,invoke,
     get idle(){return events.clients.size===0&&!scheduler.active.size&&!store.listWatches({onlyActive:true}).length?Date.now()-lastContact:0;},
     close(){clearInterval(monitor);scheduler.flushPending();watcher.stop();events.close();disposeSessions();server.closeAllConnections();server.close();}};
 }

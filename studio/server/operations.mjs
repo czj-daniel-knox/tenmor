@@ -2,19 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {check,validId,ROOT,read,write,uid,now} from '../../shared/io.mjs';
 import {listKnownWorkspaces,listWorkspaceFilesAsync,getWorkspaceDiffAsync,listLocalSkills,detectProjectRules} from './workspace-index.mjs';
-import {dropSession,readUsage,readAntigravityUsage} from '../../adapters/local.mjs';
+import {dropSession,readUsage,readAntigravityUsageDetail} from '../../adapters/local.mjs';
 import {discoverLocalAgents} from '../../adapters/discovery.mjs';
 import {isManagedWorker} from '../../adapters/mcp-guard.mjs';
 import {formatReviewBatchPrompt} from './review.mjs';
+import {evaluateExecutionGate} from './access-gate.mjs';
+import {probeApiPrepaidBalance} from './usage-ledger.mjs';
+import {classifyFile} from './artifacts.mjs';
 import {APP_VERSION} from '../../shared/version.mjs';
 import {openCodexDesktopThread,queueCodexFollowup} from '../../plugin/server/runners.mjs';
 import {listCodexSessions,findCodexSessionByIdOrQuery} from '../../plugin/server/codex-watcher.mjs';
 import {pickFolder,pickFiles,attachedFile,openProject,showFolder,showApp,storage,previewReference} from './desktop.mjs';
 import {directory,sameWorkspacePath} from './conversations.mjs';
 
-const pluginOps=new Set(('bootstrap room draft.save draft.get messages poll usage watch.list watch.add watch.cancel watch.check watch.send codex.open codex.sessions '+
+const pluginOps=new Set(('bootstrap room draft.save draft.get messages poll usage usage.ledger watch.list watch.add watch.cancel watch.check watch.send codex.open codex.sessions '+
   'create fork patch bookmark reference member members send stop edit resend retry answer detail context preview attach files skills workspaces projects project.save project.remove pick pick.files diff file.open desktop '+
   'review.list review.add review.update review.remove review.send pending.list handoff.prepare rules worktree.list worktree.patch worktree.preview worktree.apply worktree.remove '+
+  'artifacts.list artifacts.register artifacts.refresh artifacts.restore artifacts.preview manifest.get manifest.save manifest.send run.signoff '+
+  'tools.list tools.open playbooks.list playbooks.save playbooks.remove playbooks.render '+
   'side.list side.ask side.clear').split(' '));
 const restricted=new Set(['members','dispatch','status','watch.checkReport','mcp.claim','mcp.release']);
 const showConnections=(reg,client)=>reg.list().map(c=>{
@@ -32,7 +37,7 @@ function showThread(thread) {
     ...(forked_from?{forked_from}:{}),
     unassigned:!!unassigned,participants,lead_id,pending_lead_id,pinned,archived,status,strategy,permission_mode,approval_policy,created_at,updated_at,live_run,codex_session_id,bookmarks};
 }
-export function operations({store,events,registry,scheduler:s,materials,reviews,worktrees,watcher}) {
+export function operations({store,events,registry,scheduler:s,materials,reviews,worktrees,artifacts,media,localTools,usageLedger,playbooks,watcher}) {
   let cachedUsage=null,usageLoading;
   const broadcast=(id,thread)=>{events.publish('thread',id,{thread:showThread(thread)});return showThread(thread);};
   const watches=()=>store.listWatches().map(({rollout_path,...w})=>w);
@@ -47,6 +52,8 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       followups:s.followups(id),
       annotations:reviews?reviews.list(id):[],
       worktrees:worktrees?worktrees.list(id):[],
+      artifacts:artifacts?artifacts.list(id):[],
+      manifest:artifacts?artifacts.getManifest(id):{items:[],note:''},
       busy:s.busy(id),
     };
   }
@@ -86,7 +93,12 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         const preferred=threads.find(item=>item.thread_id===(id||cfg.last_thread)&&!item.archived);
         const selected=preferred||threads.find(v=>!v.archived);
         return {cursor:events.cursor,threads,room:selected?room(selected.thread_id):null,connections:showConnections(registry,client),
-          config:cfg,workspaces:listKnownWorkspaces(store),projects:store.listProjects(),watches:watches(),usage:cachedUsage?.items||[],pending:s.pendingAttention(),version:APP_VERSION};
+          config:cfg,workspaces:listKnownWorkspaces(store),projects:store.listProjects(),watches:watches(),
+          usage:cachedUsage?.items||[],usageDetail:cachedUsage||null,
+          ledger:usageLedger?usageLedger.summarize('week'):null,
+          localTools:localTools?localTools.getConfig():null,
+          playbooks:playbooks?playbooks.list():[],
+          pending:s.pendingAttention(),version:APP_VERSION};
       }
       case 'poll':return events.since(b.after);
       case 'room':return room(id);
@@ -177,7 +189,12 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'edit':return s.edit(id,b.follow_id,b);
       case 'resend':return s.resend(id,b.follow_id);
       case 'retry':return s.retry(id,b.task_id);
-      case 'detail':return s.detail(id,b.task_id);
+      case 'detail':return s.detail(id,b.task_id,{limit:b.limit,before:b.before});
+      case 'run.signoff':{
+        const updated=s.signoffRun(thread().thread_id,b.run_id,{status:b.status||'approved',note:b.note||'',versionIds:b.version_ids||[]});
+        events.publish('run',thread().thread_id,{run:updated});
+        return updated;
+      }
       case 'answer':return s.answer(id,b.task_id,{...b,id:b.request_id});
       case 'context':{
         const context=store.updateContext(thread().thread_id,b.fields,{replace:true,expected:b.expected});
@@ -272,7 +289,8 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         if(ids)check(picked.length===ids.size,'批注来源或状态已变化，请刷新后确认',409);
         check(picked.length,'请先添加至少一条待处理的审阅批注');
         const diffMeta=await getWorkspaceDiffAsync(wt?.worktreePath||root||project(),'',{unassigned:!wt&&!!thread().unassigned});
-        const prompt=formatReviewBatchPrompt(picked,{extraNote:b.note||'',currentHead:diffMeta.head||''});
+        const artMap=artifacts?new Map(artifacts.list(tid).map(a=>[a.id,a.current_version_id])):null;
+        const prompt=formatReviewBatchPrompt(picked,{extraNote:b.note||'',currentHead:diffMeta.head||'',artifactVersions:artMap});
         const targetId=b.target||'';
         const targetMember=targetId?thread().participants.find(p=>p.id===targetId):null;
         if(targetId)check(targetMember,'所选成员已离开，请重新选择返工成员',409);
@@ -291,7 +309,152 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       }
       case 'attach':return materials.put(thread().thread_id,b.relative?attachedFile(project(),b.relative):b.material);
       case 'preview':return materials.get(thread().thread_id,b.attachment);
-      case 'file.open':return openProject(project(b.root),b.relative,b.reveal===true,{allowExternal:b.allow_external===true,extraAllowedDirs:attachmentDirs()});
+      case 'file.open':{
+        if(localTools && !b.reveal && !b.allow_external) {
+          const baseRoot=project(b.root);
+          const rel=String(b.relative||'').replace(/\\/g,'/');
+          if(rel&&!path.isAbsolute(rel)&&!rel.split('/').includes('..')) {
+            const abs=path.resolve(baseRoot,rel);
+            if(abs.toLowerCase().startsWith(baseRoot.toLowerCase())&&fs.existsSync(abs)) {
+              return localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:false});
+            }
+          }
+        }
+        return openProject(project(b.root),b.relative,b.reveal===true,{allowExternal:b.allow_external===true,extraAllowedDirs:attachmentDirs()});
+      }
+      case 'tools.list':return localTools?localTools.getConfig():{apps:[],rules:[]};
+      case 'tools.save':{
+        check(client==='desktop','请在独立桌面应用中更改本地工具配置',403);
+        check(localTools,'本地工具服务未启用',500);
+        const cfg=localTools.saveConfig(b);
+        events.publish('tools','',{localTools:cfg});
+        return cfg;
+      }
+      case 'tools.open':{
+        check(localTools,'本地工具服务未启用',500);
+        const baseRoot=project(b.root);
+        const rel=String(b.relative||'').replace(/\\/g,'/');
+        check(rel&&!path.isAbsolute(rel)&&!rel.split('/').includes('..'),'无效的项目文件路径');
+        const abs=path.resolve(baseRoot,rel);
+        check(abs.toLowerCase().startsWith(baseRoot.toLowerCase()),'文件路径超出当前项目范围',403);
+        const res=localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:b.reveal===true});
+        if(artifacts) {
+          try {
+            artifacts.registerFile(thread().thread_id,baseRoot,rel,{source:'workspace'});
+            events.publish('artifacts',thread().thread_id,{artifacts:artifacts.list(thread().thread_id)});
+          } catch {}
+        }
+        return res;
+      }
+      case 'artifacts.list':{
+        check(artifacts,'产物服务未启用',500);
+        const tid=thread().thread_id;
+        const ref=artifacts.refreshExternalChanges(tid);
+        if(ref.changed.length) {
+          for(const art of ref.changed) s.markRunsStaleForArtifact(tid,art.name);
+          events.publish('artifacts',tid,{artifacts:ref.items,changed:ref.changed.map(a=>a.id)});
+        }
+        return artifacts.scanWorkspace(tid,projectDirs());
+      }
+      case 'artifacts.register':{
+        check(artifacts,'产物服务未启用',500);
+        const tid=thread().thread_id;
+        const baseRoot=project(b.root);
+        const res=check(artifacts.registerFile(tid,baseRoot,b.relative,{source:'user',note:b.note||'',forceSnapshot:b.snapshot===true}),'无法登记该文件，请确认文件位于当前项目中');
+        events.publish('artifacts',tid,{artifacts:artifacts.list(tid)});
+        return res;
+      }
+      case 'artifacts.refresh':{
+        check(artifacts,'产物服务未启用',500);
+        const tid=thread().thread_id;
+        const ref=artifacts.refreshExternalChanges(tid);
+        if(ref.changed.length) {
+          for(const art of ref.changed) s.markRunsStaleForArtifact(tid,art.name);
+          events.publish('artifacts',tid,{artifacts:ref.items,changed:ref.changed.map(a=>a.id)});
+        }
+        return ref;
+      }
+      case 'artifacts.restore':{
+        check(artifacts,'产物服务未启用',500);
+        const tid=thread().thread_id;
+        const res=artifacts.restoreVersion(tid,b.artifact_id,b.version_id);
+        events.publish('artifacts',tid,{artifacts:artifacts.list(tid)});
+        return res;
+      }
+      case 'artifacts.preview':{
+        const baseRoot=project(b.root);
+        const rel=String(b.relative||'').replace(/\\/g,'/');
+        check(rel&&!path.isAbsolute(rel)&&!rel.split('/').includes('..'),'无效的文件路径');
+        const abs=path.resolve(baseRoot,rel);
+        check(abs.toLowerCase().startsWith(baseRoot.toLowerCase()),'文件路径超出当前项目范围',403);
+        check(fs.existsSync(abs)&&fs.statSync(abs).isFile(),'文件不存在',404);
+        const stat=fs.statSync(abs);
+        const {kind,mime}=classifyFile(abs);
+        const opener=localTools?localTools.resolveOpenerForFile(abs):null;
+        let registered=null;
+        if(artifacts) {
+          const r=artifacts.registerFile(thread().thread_id,baseRoot,rel,{source:'workspace'});
+          registered=r?.artifact||null;
+        }
+        if(['image','audio','video','pdf'].includes(kind)&&media) {
+          const grant=media.issueGrant(abs);
+          return {mode:'media',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
+            mediaUrl:grant.url,expiresInSec:grant.expiresInSec,opener:opener?.app?.name||'系统默认关联程序',openerId:opener?.app?.id||'system',artifact:registered};
+        }
+        if(['code','markdown','spreadsheet'].includes(kind)||kind==='document'&&/\.(?:txt|rtf|md|tex)$/i.test(abs)) {
+          const maxBytes=b.full===true?600000:180000;
+          const truncated=stat.size>maxBytes;
+          const fd=fs.openSync(abs,'r');
+          let text='';
+          try {
+            const buf=Buffer.alloc(Math.min(stat.size,maxBytes));
+            const n=fs.readSync(fd,buf,0,buf.length,0);
+            text=buf.subarray(0,n).toString('utf8');
+          } finally { fs.closeSync(fd); }
+          return {mode:'text',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
+            text,truncated,opener:opener?.app?.name||'系统默认关联程序',openerId:opener?.app?.id||'system',artifact:registered};
+        }
+        return {mode:'external',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
+          note:'此格式建议使用已接入的本地专业软件打开编辑，保存后点击刷新即可自动登记新版本。',
+          opener:opener?.app?.name||'系统默认关联程序',openerId:opener?.app?.id||'system',artifact:registered};
+      }
+      case 'manifest.get':return artifacts?artifacts.getManifest(thread().thread_id):{items:[],note:''};
+      case 'manifest.save':{
+        check(artifacts,'产物服务未启用',500);
+        const tid=thread().thread_id;
+        const m=artifacts.saveManifest(tid,{items:b.items,note:b.note});
+        events.publish('manifest',tid,{manifest:m});
+        return m;
+      }
+      case 'manifest.send':{
+        check(artifacts,'产物服务未启用',500);
+        const tid=thread().thread_id;
+        const prompt=artifacts.formatManifestPrompt(tid,{extraNote:b.note||''});
+        const targetId=b.target||'';
+        const targetMember=targetId?thread().participants.find(p=>p.id===targetId):null;
+        if(targetId) check(targetMember,'所选成员已离开，请重新选择',409);
+        return s.send(tid,{
+          text:prompt,target:targetId,ignore_mention:true,
+          origin:targetMember?.kind==='api'?'confirm':'user',
+        });
+      }
+      case 'playbooks.list':return playbooks?playbooks.list():[];
+      case 'playbooks.save':{
+        check(playbooks,'协作剧本服务未启用',500);
+        const item=playbooks.save(b);
+        events.publish('playbooks','',{playbooks:playbooks.list()});
+        return item;
+      }
+      case 'playbooks.remove':{
+        check(playbooks,'协作剧本服务未启用',500);
+        const res=playbooks.remove(b.playbook_id||b.id);
+        events.publish('playbooks','',{playbooks:res.items});
+        return res;
+      }
+      case 'playbooks.render':{
+        check(playbooks,'协作剧本服务未启用',500);
+        return {text:playbooks.renderPrompt(b.playbook_id||b.id,{topic:b.topic||''})};
+      }
       case 'agent.discover':return discoverLocalAgents({
         query:String(b.query||''),
         force:b.force===true,
@@ -332,18 +495,38 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
           }
         }
         const recentHistory=historyPairs.slice(-4);
+        const gate=evaluateExecutionGate({
+          entry:'side',member:targetMember,connection,thread:cur,config:store.getStudioConfig(),
+          permission:'read-only',phase:'direct',origin:'side',
+          hasExcerpt:Boolean(sel?.excerpt),hasSideHistory:recentHistory.length>0,
+        });
+        // 统一门禁：侧边追问发往外部 API 且携带原文摘录或前文时，必须与主聊一致经过用户确认
+        if(gate.needMaterialConfirm && b.confirm_external!==true) {
+          const err=new Error(`向外部 API 服务「${targetMember.name}」发送侧边追问将附带选中原文或前文上下文，请先确认外发内容`);
+          err.status=409;
+          err.code='confirm_required';
+          err.meta={
+            member_id:targetMember.id,
+            member_name:targetMember.name,
+            service:connection.url||'',
+            model:targetMember.model||'',
+            has_excerpt:Boolean(sel?.excerpt),
+            history_turns:recentHistory.length,
+            excerpt_preview:sel?.excerpt?sel.excerpt.slice(0,300):'',
+          };
+          throw err;
+        }
         const contextLines=[
           '【侧边快速追问 · 严格只读模式】',
           '这是用户在阅读对话时发起的侧边独立提问。请直接、清晰、简洁地解答问题，严禁修改任何项目文件或执行写操作命令。',
           sel?.excerpt?`\n【用户选中的原文片段${sel.author?'（来自 '+sel.author+'）':''}】\n${sel.excerpt}`:'',
           sel?.comment?`【用户附注】${sel.comment}`:'',
-          recentHistory.length&&targetMember.kind!=='api'?`\n【本次侧边追问前文】\n${recentHistory.map(p=>`问：${p.question}\n答：${p.answer.slice(0,800)}`).join('\n\n')}`:'',
+          recentHistory.length&&!gate.isApi?`\n【本次侧边追问前文】\n${recentHistory.map(p=>`问：${p.question}\n答：${p.answer.slice(0,800)}`).join('\n\n')}`:'',
           `\n【用户当前问题】\n${questionText}`,
         ].filter(Boolean).join('\n');
         const controller=new AbortController();
         const sideMember={...targetMember,id:uid('side'),session_id:'',driver:targetMember.driver==='desktop'?'desktop':''};
-        const isApi=targetMember.kind==='api';
-        const supportsHardReadOnly=['codex','pi'].includes(targetMember.kind);
+        const isApi=gate.isApi;
         const ctx={
           member:sideMember,
           connection,
@@ -362,7 +545,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
           ask:async()=>false,
           ...(isApi?{approvedContext:recentHistory}:{
             cwd:project(),
-            permission:supportsHardReadOnly?'read-only':'workspace-write',
+            permission:gate.effectivePermission,
             approval:'ask',
             allowedDirs:projectDirs(),
             sessionDir:path.join(store.dataDir,'sessions','side-'+tid),
@@ -372,8 +555,16 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         const res=await s.execute(ctx);
         const answerText=String(res?.text||'').trim();
         check(answerText,'成员未返回有效答复');
+        if(res?.usage&&usageLedger) {
+          try {
+            usageLedger.record({
+              threadId:tid,connectionId:targetMember.connection_id,connectionName:connection.name||targetMember.name,
+              kind:targetMember.kind,model:res?.actualModel||targetMember.model,usage:res.usage,pricing:connection.pricing||null,
+            });
+          } catch {}
+        }
         const userEntry={id:uid('sm'),role:'user',text:questionText,at:now()};
-        const botEntry={id:uid('sm'),role:'assistant',text:answerText,member_id:targetMember.id,member_name:targetMember.name,member_kind:targetMember.kind,model:res?.actualModel||targetMember.model||'',at:now()};
+        const botEntry={id:uid('sm'),role:'assistant',text:answerText,member_id:targetMember.id,member_name:targetMember.name,member_kind:targetMember.kind,model:res?.actualModel||targetMember.model||'',readOnlyEnforced:gate.readOnlyEnforced,at:now()};
         const nextState={selection:sel||null,member_id:targetMember.id,items:[...state.items,userEntry,botEntry].slice(-40)};
         writeSide(tid,nextState);
         return nextState;
@@ -396,22 +587,56 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       }
       case 'connection.refresh':return registry.refresh(b.connection_id);
       case 'login':registry.login();return {ok:true};
+      case 'usage.ledger':return usageLedger?usageLedger.summarize(b.range||'week'):{range:b.range||'week',totals:{},byConnection:[],byModel:[]};
       case 'usage':{
-        if(cachedUsage && !b.force&&Date.now()-cachedUsage.at<90000) return cachedUsage;
+        const range=b.range||'week';
+        const ledger=usageLedger?usageLedger.summarize(range):null;
+        if(cachedUsage && !b.force&&Date.now()-cachedUsage.at<90000) return {...cachedUsage,ledger};
         if(!usageLoading) {
           usageLoading=(async()=>{
-            const jobs=[];
-            const cx=registry.list().find(c=>c.id==='codex'&&!c.disabled);
-            if(cx) jobs.push(readUsage({cwd:store.defaultWorkspace,connection:cx}).catch(()=>[]));
-            const ag=registry.list().find(c=>c.id==='antigravity'&&!c.disabled);
-            if(ag) jobs.push(readAntigravityUsage({cwd:store.defaultWorkspace}).catch(()=>[]));
-            const settled=await Promise.all(jobs);
-            const items=settled.flat();
-            cachedUsage={items,at:Date.now()};
+            const conns=registry.list().filter(c=>!c.disabled);
+            const providers=[];
+            const allItems=[];
+            const ts=Date.now();
+            const tasks=[];
+            const cx=conns.find(c=>c.id==='codex');
+            if(cx) tasks.push((async()=>{
+              try {
+                const buckets=await readUsage({cwd:store.defaultWorkspace,connection:cx});
+                allItems.push(...buckets);
+                providers.push({provider:'codex',name:cx.name||'Codex',kind:'codex',status:buckets.length?'ok':'unavailable',source:'Codex App Server',updatedAt:ts,buckets,note:buckets.length?'':'未返回订阅额度窗口'});
+              } catch(e) {
+                providers.push({provider:'codex',name:cx.name||'Codex',kind:'codex',status:'error',source:'Codex App Server',updatedAt:ts,buckets:[],error:String(e.message||'读取失败').slice(0,180)});
+              }
+            })());
+            const ag=conns.find(c=>c.id==='antigravity');
+            if(ag) tasks.push((async()=>{
+              const detail=await readAntigravityUsageDetail({cwd:store.defaultWorkspace});
+              if(detail.buckets?.length) allItems.push(...detail.buckets);
+              providers.push({provider:'antigravity',name:ag.name||'Antigravity',kind:'antigravity',status:detail.status,source:detail.source,updatedAt:ts,buckets:detail.buckets||[],error:detail.error||'',note:detail.note||''});
+            })());
+            for(const c of conns.filter(x=>x.kind==='pi'||x.kind==='acp')) {
+              providers.push({provider:c.id,name:c.name,kind:c.kind,status:'unsupported',source:c.kind==='pi'?'Pi RPC':'自定义 ACP',updatedAt:ts,buckets:[],note:'此本地引擎未提供远端订阅额度查询，Token 消耗见「API 与 Token 消耗」'});
+            }
+            for(const c of conns.filter(x=>x.kind==='api')) {
+              tasks.push((async()=>{
+                let balance=null;
+                try {
+                  if(c.hasKey&&registry.vault?.load) {
+                    const key=await registry.vault.load(c.id);
+                    if(key) balance=await probeApiPrepaidBalance(c,key);
+                  }
+                } catch {}
+                providers.push({provider:c.id,name:c.name,kind:'api',status:balance?'ok':'unsupported',source:c.url||'API 服务',updatedAt:ts,buckets:[],balance,note:balance?'':'按量计费 API，可在「Agent 与模型」中填写百万 Token 单价以实时统计估算费用'});
+              })());
+            }
+            await Promise.all(tasks);
+            cachedUsage={items:allItems,providers,at:Date.now()};
             return cachedUsage;
           })().finally(()=>usageLoading=null);
         }
-        return usageLoading;
+        const res=await usageLoading;
+        return {...res,ledger:usageLedger?usageLedger.summarize(range):null};
       }
       case 'codex.open':{
         const result=openCodexDesktopThread(b.session_id);
