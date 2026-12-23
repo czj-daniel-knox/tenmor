@@ -4,6 +4,7 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,check} from '../../shared/io.mjs';
 import {localReference} from '../../shared/references.mjs';
+import {parseDocxPreview,parseXlsxPreview} from './office-preview.mjs';
 const exe=promisify(execFile);
 const system=path.join(process.env.SystemRoot||'C:\\Windows','System32');
 const BLOCKED_PREVIEW_EXT=/\.(?:exe|com|msi|lnk|url|scr|hta|reg|pif|cpl|dll|sys|bat|cmd|zip|asar)$/i;
@@ -93,7 +94,7 @@ function searchRelativeMatches(roots, rawRel, { maxDepth = 6, maxEntries = 4000,
   return matches;
 }
 
-export function previewReference(workspaceOrList,raw,{allowExternal=false,extraAllowedDirs=[],full=false}={}) {
+export function previewReference(workspaceOrList,raw,{allowExternal=false,extraAllowedDirs=[],full=false,media=null,localTools=null}={}) {
   const item=check(localReference(raw),'仅支持本项目内的文件链接');
   const roots=Array.isArray(workspaceOrList)?workspaceOrList.filter(Boolean):[workspaceOrList].filter(Boolean);
   const extras=Array.isArray(extraAllowedDirs)?extraAllowedDirs.filter(Boolean):[];
@@ -148,13 +149,40 @@ export function previewReference(workspaceOrList,raw,{allowExternal=false,extraA
   if(BLOCKED_PREVIEW_EXT.test(file))throw new Error('此类文件不可作为预览打开');
   const extension=path.extname(file).toLowerCase();
   const stat=fs.statSync(file);
-  const canOpen=/^\.(?:md|txt|log|csv|json|yml|yaml|toml|pdf|png|jpe?g|gif|webp|svg|xlsx?|docx?|pptx?)$/.test(extension);
-  const result={relative,path:file,root:matchedRoot,scope,name:path.basename(file),line:item.line,bytes:stat.size,ext:extension,canOpen};
+  const canOpen=/^\.(?:m?[jt]sx?|cjs|py|rb|rs|go|c|cpp|h|cs|java|css|less|scss|html|xml|sql|sh|ps1|md|markdown|mdx|tex|latex|bib|txt|log|csv|tsv|json|yml|yaml|toml|pdf|png|jpe?g|gif|webp|svg|mp3|wav|m4a|ogg|flac|aac|mp4|webm|mov|mkv|xlsx?|docx?|pptx?|rtf)$/i.test(extension);
+  const openerInfo=localTools?localTools.resolveOpenerForFile(file):null;
+  const openers=localTools?(localTools.getConfig().apps||[]).filter(a=>a.id==='system'||a.detected).map(a=>({id:a.id,name:a.name,category:a.category})):[];
+  const result={
+    relative,path:file,root:matchedRoot,scope,name:path.basename(file),line:item.line,bytes:stat.size,ext:extension,canOpen,
+    opener:openerInfo?.app?.name||'系统默认关联程序',
+    openerId:openerInfo?.app?.id||'system',
+    ruleId:openerInfo?.ruleId||'',
+    openers,
+  };
   if(IMAGE_MIMES[extension]) {
+    const grant=media?media.issueGrant(file):null;
     if(stat.size<=6*1024*1024) {
-      return {...result,kind:'image',mime:IMAGE_MIMES[extension],data:fs.readFileSync(file).toString('base64')};
+      return {...result,kind:'image',mime:IMAGE_MIMES[extension],data:fs.readFileSync(file).toString('base64'),...(grant?{mediaUrl:grant.url}:{})};
     }
+    if(grant) return {...result,kind:'image',mime:IMAGE_MIMES[extension],mediaUrl:grant.url};
     return {...result,kind:'binary'};
+  }
+  if(extension==='.docx') {
+    const docx=parseDocxPreview(file);
+    if(docx) return {...result,kind:'docx',docx};
+    return {...result,kind:'binary'};
+  }
+  if(extension==='.xlsx') {
+    const xlsx=parseXlsxPreview(file);
+    if(xlsx) return {...result,kind:'xlsx',xlsx};
+    return {...result,kind:'binary'};
+  }
+  if(media && /^\.(?:pdf|mp3|wav|m4a|ogg|flac|aac|mp4|webm|mov|mkv|m4v)$/i.test(extension)) {
+    try {
+      const grant=media.issueGrant(file);
+      const mKind=extension==='.pdf'?'pdf':/^\.(?:mp3|wav|m4a|ogg|flac|aac)$/i.test(extension)?'audio':'video';
+      return {...result,kind:mKind,mediaUrl:grant.url,mime:grant.mime};
+    } catch {}
   }
   const isBinaryExt=/^\.(?:pdf|xlsx?|docx?|pptx?)$/.test(extension);
   if(isBinaryExt||stat.size>1024*1024)return {...result,kind:'binary'};
@@ -165,7 +193,7 @@ export function previewReference(workspaceOrList,raw,{allowExternal=false,extraA
   const first=full?0:Math.max(0,Math.min(item.line-1,lines.length-1)-24);
   const last=Math.min(first+span,lines.length);
   const lang=LANG_MAP[extension]||'';
-  const kind=extension==='.md'?'markdown':lang?'code':'text';
+  const kind=extension==='.md'||extension==='.markdown'||extension==='.mdx'?'markdown':(extension==='.csv'||extension==='.tsv')?'csv':lang?'code':'text';
   return {...result,kind,lang,first:first+1,count:lines.length,truncated:last<lines.length||first>0,
     text:lines.slice(first,last).map(v=>v.length>2400?v.slice(0,2400)+'…':v).join('\n')};
 }

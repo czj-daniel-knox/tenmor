@@ -29,7 +29,7 @@ export async function mount(bridge) {
  const dark=matchMedia('(prefers-color-scheme: dark)');
  const s={...bridge,saved,save,online:true,room:null,threads:[],connections:[],usage:[],pending:[],workspaces:[],projects:[],watches:[],attention:new Set(),closed:new Set(),
    navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',lastPanel:'activity',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],annDraft:null,projectRules:null,reviewTarget:'',activeWorktree:'',activeRoot:'',
-   viewer:null,sideChat:null,sideAsking:false,allowedExternalFiles:new Set(),allowedExternalDirs:new Set(),inlineApprovalIdx:0,dismissedDock:new Set(),
+   viewer:null,viewerTabs:[],viewerTabId:'',sideChat:null,sideAsking:false,allowedExternalFiles:new Set(),allowedExternalDirs:new Set(),inlineApprovalIdx:0,dismissedDock:new Set(),
    memo:false,files:[],quotes:[],modal:'',menu:'',pinnedScroll:true,lastId:'',config:{},requesting:false,
    get id(){return this.room?.thread.thread_id||'';},get thread(){return this.room?.thread;},
    get small(){return this.plugin||innerWidth<820;},get members(){return this.thread?.participants||[];},
@@ -107,7 +107,7 @@ export async function mount(bridge) {
   shell.classList.toggle('blank',!s.messages.length&&!s.runs.length);
   shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',236)),Math.max(204,innerWidth*.28))+'px');
   const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(236,innerWidth*.22)+420:360));
-  const preferredRight=s.wbWide&&s.panel==='files'?Math.min(680,maxRight):saved('right',384);
+  const preferredRight=s.wbWide&&(s.panel==='files'||s.panel==='viewer')?Math.min(720,maxRight):saved('right',384);
   const rightW=Math.min(Math.max(310,preferredRight),maxRight);
   shell.style.setProperty('--right',rightW+'px');
   const dock=$('#approval-dock');
@@ -197,7 +197,7 @@ export async function mount(bridge) {
    s.extra=[];
    s.clearSelectionUi?.();
    if(s.id){const a=s.readAnchor();if(a)positions.set(s.id,a);else positions.delete(s.id);}
-   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.workbench=null;s.wbAnnDraft={};s.wbWide=false;s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
+   s.room=room;s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.workbench=null;s.wbAnnDraft={};s.wbWide=false;s.wbSheetIdx=0;s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.viewerTabs=[];s.viewerTabId='';s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
    if(s.panel==='viewer') s.panel=s.lastPanel||'';
    if(s.small) {s.panel='';s.navOpen=false;}
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';

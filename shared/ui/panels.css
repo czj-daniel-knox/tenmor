@@ -467,3 +467,44 @@ button.wb-ann-loc:hover{filter:brightness(.95)}
 .pb-steps-mini span{font-size:11px;padding:2px 7px;border-radius:99px;background:var(--tone);color:var(--muted)}
 .meter.warn svg{color:var(--warn)}
 .meter.danger svg{color:#ef4444}
+
+/* ===== v3.1 图 2 风格多标签文件查看器、分体式本地工具打开按钮、Word/Excel 内嵌渲染 ===== */
+.viewer-tabs-head{gap:4px;padding:6px 10px}
+.viewer-tabs-strip{display:flex;align-items:center;gap:4px;overflow-x:auto;min-width:0;max-width:calc(100% - 96px);scrollbar-width:none}
+.viewer-tabs-strip::-webkit-scrollbar{display:none}
+.viewer-tab{display:inline-flex;align-items:center;gap:2px;max-width:190px;flex-shrink:0;border-radius:8px;background:transparent;border:1px solid transparent;padding:2px 4px 2px 7px;color:var(--muted);transition:background-color .14s,border-color .14s,color .14s}
+.viewer-tab:hover{background:var(--hover);color:var(--ink)}
+.viewer-tab.on{background:var(--field);border-color:var(--line);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.05)}
+[data-theme=dark] .viewer-tab.on{background:#232630;border-color:#383d4c;color:#f3f5f9}
+.viewer-tab-main{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:154px;padding:2px 0;font-size:12.5px;font-weight:500;color:inherit}
+.viewer-tab-main:hover{background:transparent}
+.viewer-tab-x{width:18px;height:18px;border-radius:5px;color:var(--sub);opacity:.72;flex:none}
+.viewer-tab-x:hover{opacity:1;color:var(--ink);background:var(--hover)}
+.viewer-subbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0 10px;margin-bottom:8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.viewer-crumb-group{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
+.viewer-crumb{font-size:12.5px;color:var(--muted);font-family:"Cascadia Code","Segoe UI",monospace}
+.viewer-size{font-size:11.5px;color:var(--sub);flex:none}
+.viewer-sub-ops{display:flex;align-items:center;gap:5px;flex:none}
+.opener-split{display:inline-flex;align-items:stretch;border:1px solid var(--border);border-radius:9px;background:var(--field);overflow:hidden;min-height:30px;flex:none}
+.opener-split button{border-radius:0;min-height:28px;color:var(--ink)}
+.opener-main{padding:4px 9px;gap:6px;font-size:12.5px;font-weight:500}
+.opener-caret{padding:0 7px;border-left:1px solid var(--line);color:var(--muted)}
+.opener-main:hover,.opener-caret:hover{background:var(--hover)}
+.app-ico{display:inline-block;flex:none;vertical-align:middle}
+.opener-menu-row{display:flex;align-items:center;gap:8px}
+.viewer-docx-wrap,.viewer-xlsx-wrap{display:flex;flex-direction:column;gap:8px}
+.viewer-docx-stats{font-size:11.5px;color:var(--muted);padding:4px 9px;border-radius:8px;background:var(--tone)}
+.viewer-docx{padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--field);line-height:1.75}
+.viewer-docx h1{font-size:20px;margin:4px 0 10px;line-height:1.35}
+.viewer-docx h2{font-size:16.5px;margin:16px 0 8px;line-height:1.4}
+.viewer-docx h3{font-size:14.5px;margin:13px 0 6px}
+.viewer-docx p{margin:0 0 9px}
+.viewer-docx ul{margin:0 0 10px;padding-left:20px}
+.viewer-docx li{margin-bottom:4px}
+.docx-table-wrap{margin:10px 0;border:1px solid var(--line);border-radius:9px;overflow:auto}
+.docx-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.docx-table th,.docx-table td{padding:7px 10px;border-bottom:1px solid var(--line);border-right:1px solid var(--line);text-align:left;vertical-align:top}
+.docx-table th:last-child,.docx-table td:last-child{border-right:0}
+.docx-table tr:last-child td{border-bottom:0}
+.docx-table th{background:var(--tone);font-weight:600;color:var(--ink)}
+.xlsx-sheets{display:flex;gap:5px;flex-wrap:wrap;padding-bottom:2px}

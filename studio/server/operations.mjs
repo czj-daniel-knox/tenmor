@@ -9,6 +9,7 @@ import {formatReviewBatchPrompt} from './review.mjs';
 import {evaluateExecutionGate} from './access-gate.mjs';
 import {probeApiPrepaidBalance,supportsBalance} from './usage-ledger.mjs';
 import {classifyFile} from './artifacts.mjs';
+import {parseDocxPreview,parseXlsxPreview} from './office-preview.mjs';
 import {APP_VERSION} from '../../shared/version.mjs';
 import {openCodexDesktopThread,queueCodexFollowup} from '../../plugin/server/runners.mjs';
 import {listCodexSessions,findCodexSessionByIdOrQuery} from '../../plugin/server/codex-watcher.mjs';
@@ -107,6 +108,8 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         allowExternal:b.allow_external===true,
         extraAllowedDirs:attachmentDirs(),
         full:b.full===true,
+        media,
+        localTools,
       });
       case 'bookmark':{
         const mid=validId(b.message);
@@ -321,9 +324,18 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'attach':return materials.put(thread().thread_id,b.relative?attachedFile(project(),b.relative):b.material);
       case 'preview':return materials.get(thread().thread_id,b.attachment);
       case 'file.open':{
-        if(localTools && !b.reveal && !b.allow_external && typeof b.relative==='string' && !path.isAbsolute(b.relative)) {
-          const abs=projectFile(project(b.root),b.relative);
-          return localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:false});
+        if(localTools && !b.reveal && typeof b.relative==='string') {
+          if(!b.allow_external && !path.isAbsolute(b.relative)) {
+            const abs=projectFile(project(b.root),b.relative);
+            return localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:false});
+          }
+          if(b.allow_external && path.isAbsolute(b.relative)) {
+            const candidate=path.resolve(b.relative);
+            check(fs.statSync(candidate,{throwIfNoEntry:false})?.isFile(),'目标文件不存在',404);
+            const real=fs.realpathSync.native(candidate);
+            check(!/\.(?:exe|com|msi|lnk|url|scr|hta|reg|pif|cpl|dll|sys|bat|cmd|zip|asar)$/i.test(real)&&!real.split(path.sep).includes('.git'),'此类文件不可直接外部打开',403);
+            return localTools.openWithLocalApp(real,{appId:b.app_id||'',reveal:false});
+          }
         }
         return openProject(project(b.root),b.relative,b.reveal===true,{allowExternal:b.allow_external===true,extraAllowedDirs:attachmentDirs()});
       }
@@ -396,6 +408,13 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         const stat=fs.statSync(abs);
         const {kind,mime}=classifyFile(abs);
         const opener=localTools?localTools.resolveOpenerForFile(abs):null;
+        const openers=localTools?(localTools.getConfig().apps||[]).filter(a=>a.id==='system'||a.detected).map(a=>({id:a.id,name:a.name,category:a.category})):[];
+        const openerMeta={
+          opener:opener?.app?.name||'系统默认关联程序',
+          openerId:opener?.app?.id||'system',
+          ruleId:opener?.ruleId||'',
+          openers,
+        };
         let registered=null;
         if(artifacts) {
           const r=artifacts.registerFile(thread().thread_id,baseRoot,rel,{source:'workspace'});
@@ -405,7 +424,21 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         if(['image','audio','video','pdf'].includes(kind)&&media) {
           const grant=media.issueGrant(abs);
           return {mode:'media',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
-            mediaUrl:grant.url,expiresInSec:grant.expiresInSec,opener:opener?.app?.name||'系统默认关联程序',openerId:opener?.app?.id||'system',artifact:registered};
+            mediaUrl:grant.url,expiresInSec:grant.expiresInSec,...openerMeta,artifact:registered};
+        }
+        if(/\.docx$/i.test(abs)) {
+          const docx=parseDocxPreview(abs);
+          if(docx) {
+            return {mode:'office',officeKind:'docx',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
+              docx,...openerMeta,artifact:registered};
+          }
+        }
+        if(/\.xlsx$/i.test(abs)) {
+          const xlsx=parseXlsxPreview(abs);
+          if(xlsx) {
+            return {mode:'office',officeKind:'xlsx',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
+              xlsx,...openerMeta,artifact:registered};
+          }
         }
         if(['code','markdown'].includes(kind)||/\.(csv|tsv)$/i.test(abs)||kind==='document'&&/\.(?:txt|rtf|md|tex)$/i.test(abs)) {
           const maxBytes=b.full===true?600000:180000;
@@ -418,11 +451,11 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
             text=buf.subarray(0,n).toString('utf8');
           } finally { fs.closeSync(fd); }
           return {mode:'text',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
-            text,truncated,opener:opener?.app?.name||'系统默认关联程序',openerId:opener?.app?.id||'system',artifact:registered};
+            text,truncated,...openerMeta,artifact:registered};
         }
         return {mode:'external',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
-          note:'此格式建议使用已接入的本地专业软件打开编辑，保存后点击刷新即可自动登记新版本。',
-          opener:opener?.app?.name||'系统默认关联程序',openerId:opener?.app?.id||'system',artifact:registered};
+          note:'此格式无法直接内嵌解析，点击右上角即可使用本机专业软件打开编辑，保存后点刷新自动同步新版本。',
+          ...openerMeta,artifact:registered};
       }
       case 'manifest.get':return artifacts?artifacts.getManifest(thread().thread_id):{items:[],note:''};
       case 'manifest.save':{

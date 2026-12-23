@@ -50,7 +50,110 @@ function parseCellRange(rangeText) {
   return { cMin: Math.min(c1, c2), cMax: Math.max(c1, c2), rMin: Math.min(r1, r2), rMax: Math.max(r1, r2) };
 }
 
-function renderCsvTable(text, selectedRange = '') {
+export function appBrandIcon(appId, size = 15) {
+  const id = String(appId || 'system').toLowerCase();
+  if (id === 'vscode') {
+    return `<svg class="app-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#007ACC" d="M17.5 2.2 7.8 11l-4-3L2 9.4l3.6 2.6L2 14.6 3.8 16l4-3 9.7 8.8L22 19.7V4.3L17.5 2.2z"/><path fill="#1F9CF0" d="M17.5 2.2v19.6L22 19.7V4.3L17.5 2.2z"/><path fill="#0065A9" d="M17.5 6.8 11.4 12l6.1 5.2V6.8z"/></svg>`;
+  }
+  if (id === 'word') {
+    return `<svg class="app-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="4.5" fill="#185ABD"/><path fill="#fff" d="M6.4 7.5h2.1l1.5 6.3 1.6-6.3h1.8l1.6 6.3 1.5-6.3h2.1l-2.5 9.2h-2l-1.6-5.9-1.6 5.9h-2L6.4 7.5z"/></svg>`;
+  }
+  if (id === 'excel') {
+    return `<svg class="app-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="4.5" fill="#107C41"/><path fill="#fff" d="M7.2 7.5h2.4l2.4 3.5 2.4-3.5h2.4l-3.6 4.7 3.7 4.8h-2.4L12 13.4 9.5 17H7.1l3.7-4.8-3.6-4.7z"/></svg>`;
+  }
+  if (id === 'wps') {
+    return `<svg class="app-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="4.5" fill="#E64A3B"/><path fill="#fff" d="M6 8h2.2l1.8 5.6L12 9.2l2 4.4L15.8 8H18l-3 8.8h-1.8L12 12.6l-1.2 4.2H9L6 8z"/></svg>`;
+  }
+  if (id === 'jianying') {
+    return `<svg class="app-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="4.5" fill="#181A1F"/><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 8l10 8M17 8L7 16"/></svg>`;
+  }
+  return I('ExternalLink', size - 1);
+}
+
+export function openerSplitButton(openerId, openerName, { openAct = 'viewer-open', menuAct = 'viewer-open-menu', openVal = '', menuVal = '' } = {}) {
+  const shortName = openerId === 'vscode' ? 'VS Code' : openerId === 'word' ? 'Word' : openerId === 'excel' ? 'Excel' : openerId === 'wps' ? 'WPS' : openerId === 'jianying' ? '剪映' : openerId === 'system' ? '打开' : (openerName || '打开');
+  const labelText = shortName === '打开' ? '打开' : '打开';
+  return `<div class="opener-split" title="当前默认打开方式：${h(openerName || '系统默认关联程序')}">
+    <button type="button" class="opener-main" ${act(openAct, openVal)} title="用 ${h(openerName || '默认程序')} 打开">${appBrandIcon(openerId, 15)}<span>${labelText}</span></button>
+    <button type="button" class="opener-caret" ${act(menuAct, menuVal)} title="切换其他本机软件打开或设默认" aria-label="选择本机打开软件">${I('ChevronDown', 12)}</button>
+  </div>`;
+}
+
+function renderRuns(runs) {
+  return (runs || []).map((r) => {
+    let out = h(r.t || '').replace(/\n/g, '<br>');
+    if (r.b) out = `<strong>${out}</strong>`;
+    if (r.i) out = `<em>${out}</em>`;
+    return out;
+  }).join('');
+}
+
+export function renderDocxView(docx) {
+  const blocks = docx?.blocks || [];
+  if (!blocks.length) {
+    return '<div class="empty-mini"><p class="hint">文档正文为空，可点击右上角用 Microsoft Word 查看完整内容。</p></div>';
+  }
+  const st = docx.stats || {};
+  const parts = [];
+  let inList = false;
+  const closeList = () => { if (inList) { parts.push('</ul>'); inList = false; } };
+  for (const blk of blocks) {
+    if (blk.type === 'list') {
+      if (!inList) { parts.push('<ul>'); inList = true; }
+      parts.push(`<li>${renderRuns(blk.runs)}</li>`);
+      continue;
+    }
+    closeList();
+    if (blk.type === 'heading') {
+      const lv = Math.max(1, Math.min(4, Number(blk.level) || 1));
+      parts.push(`<h${lv}>${renderRuns(blk.runs)}</h${lv}>`);
+    } else if (blk.type === 'table') {
+      const rows = blk.rows || [];
+      if (!rows.length) continue;
+      const head = rows[0];
+      const body = rows.slice(1);
+      parts.push(`<div class="table-wrap docx-table-wrap"><table class="docx-table"><thead><tr>${head.map((c) => `<th>${h(c).replace(/\n/g, '<br>')}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${head.map((_, ci) => `<td>${h(r[ci] ?? '').replace(/\n/g, '<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+    } else {
+      parts.push(`<p>${renderRuns(blk.runs)}</p>`);
+    }
+  }
+  closeList();
+  return `<div class="viewer-docx-wrap">
+    <div class="viewer-docx-stats">Word 文档直读 · 共 ${st.paragraphs || 0} 段${st.tables ? ` · ${st.tables} 个表格` : ''} · 约 ${(st.chars || 0).toLocaleString()} 字${docx.truncated ? '（已展示前 450 块，点右上角用 Word 查看全文）' : ''}</div>
+    <article class="viewer-docx viewer-md prose">${parts.join('')}</article>
+  </div>`;
+}
+
+export function renderXlsxView(xlsx, activeIdx = 0, { sheetAct = 'viewer-sheet', cellAct = '', selectedRange = '' } = {}) {
+  const sheets = xlsx?.sheets || [];
+  if (!sheets.length) return '<p class="hint">工作簿中未检测到工作表</p>';
+  const idx = Math.max(0, Math.min(sheets.length - 1, Number(activeIdx) || 0));
+  const cur = sheets[idx];
+  const rows = cur.rows || [];
+  const head = rows[0] || [];
+  const body = rows.slice(1);
+  const cols = Math.max(1, cur.totalCols || head.length);
+  const sel = parseCellRange(selectedRange);
+  const sheetTabs = sheets.length > 1
+    ? `<div class="xlsx-sheets">${sheets.map((sh, i) => `<button type="button" class="wb-chip ${i === idx ? 'on' : ''}" ${act(sheetAct, String(i))}>${h(sh.name)}</button>`).join('')}</div>`
+    : `<div class="viewer-docx-stats">工作表：${h(cur.name)} · 共 ${cur.totalRows} 行 × ${cols} 列${cur.truncated ? '（展示前 120 行）' : ''}</div>`;
+  const tableHtml = rows.length ? `<div class="table-wrap wb-csv"><table><thead><tr><th>#</th>${Array.from({ length: cols }, (_, ci) => `<th><span class="csv-col-letter">${colLetter(ci)}</span>${h(head[ci] || '')}</th>`).join('')}</tr></thead><tbody>${body.map((r, ri) => {
+    const rowNo = ri + 2;
+    return `<tr><td class="csv-rn">${rowNo}</td>${Array.from({ length: cols }, (_, ci) => {
+      const raw = r[ci] ?? '';
+      const ref = `${colLetter(ci)}${rowNo}`;
+      const isSel = sel && ci >= sel.cMin && ci <= sel.cMax && rowNo >= sel.rMin && rowNo <= sel.rMax;
+      const cls = ['csv-cell', isNumericCell(raw) ? 'csv-num' : '', isSel ? 'sel' : ''].filter(Boolean).join(' ');
+      if (cellAct) {
+        return `<td class="${cls}"><button type="button" class="csv-cell-btn" ${act(cellAct, ref)} title="点击选中 ${ref}">${h(raw)}</button></td>`;
+      }
+      return `<td class="${isNumericCell(raw) ? 'csv-num' : ''}">${h(raw)}</td>`;
+    }).join('')}</tr>`;
+  }).join('')}</tbody></table></div>` : '<p class="hint">当前工作表为空</p>';
+  return `<div class="viewer-xlsx-wrap">${sheetTabs}${tableHtml}</div>`;
+}
+
+export function renderCsvTable(text, selectedRange = '', { cellAct = 'wb-csv-cell' } = {}) {
   const rows = String(text || '').trim().split(/\r?\n/).slice(0, 80).map((line) => {
     const out = [];
     let cur = '';
@@ -79,7 +182,8 @@ function renderCsvTable(text, selectedRange = '') {
       const ref = `${colLetter(ci)}${rowNo}`;
       const isSel = sel && ci >= sel.cMin && ci <= sel.cMax && rowNo >= sel.rMin && rowNo <= sel.rMax;
       const cls = ['csv-cell', isNumericCell(raw) ? 'csv-num' : '', isSel ? 'sel' : ''].filter(Boolean).join(' ');
-      return `<td class="${cls}"><button type="button" class="csv-cell-btn" ${act('wb-csv-cell', ref)} title="点击选中 ${ref}（Shift+点击框选范围）">${h(raw)}</button></td>`;
+      if (cellAct) return `<td class="${cls}"><button type="button" class="csv-cell-btn" ${act(cellAct, ref)} title="点击选中 ${ref}（Shift+点击框选范围）">${h(raw)}</button></td>`;
+      return `<td class="${isNumericCell(raw) ? 'csv-num' : ''}">${h(raw)}</td>`;
     }).join('')}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
@@ -109,7 +213,7 @@ function renderAnnotationAnchorForm(s, preview, draft, regionCount = 0) {
     anchorControls = `<div class="wb-anchor-row">
       <label class="wb-inline-field">单元格范围（可选） <input id="wb-ann-cells" value="${h(draft.range || '')}" placeholder="点击上方单元格选中，或留空作整表批注" style="width:230px"></label>
     </div>`;
-  } else if (preview.mode === 'external' || isMdRendered) {
+  } else if (preview.mode === 'external' || (preview.mode === 'office' && preview.officeKind === 'docx') || isMdRendered) {
     anchorControls = `<div class="wb-anchor-row">
       <label class="wb-inline-field">位置说明（可选） <input id="wb-ann-loc" value="${h(draft.loc || '')}" placeholder="${isMdRendered ? '如：核心目标 / 表格第 2 行（切换源码可按行号批注）' : '如：第 3 页 / 第二章摘要'}" style="width:260px"></label>
     </div>`;
@@ -174,6 +278,12 @@ function renderPreviewStage(s, preview) {
     } else if (preview.kind === 'pdf') {
       mediaBody = `<div class="wb-pdf-stage"><iframe src="${h(preview.mediaUrl)}" title="${h(preview.name)}"></iframe></div>`;
     }
+  } else if (preview.mode === 'office') {
+    if (preview.officeKind === 'docx' && preview.docx) {
+      mediaBody = renderDocxView(preview.docx);
+    } else if (preview.officeKind === 'xlsx' && preview.xlsx) {
+      mediaBody = renderXlsxView(preview.xlsx, s.wbSheetIdx || 0, { sheetAct: 'wb-sheet', cellAct: 'wb-csv-cell', selectedRange: draft.range || '' });
+    }
   } else if (preview.mode === 'text') {
     if (preview.kind === 'spreadsheet' && /\.(csv|tsv)$/i.test(preview.name)) {
       mediaBody = renderCsvTable(preview.text, draft.range || '');
@@ -203,7 +313,7 @@ function renderPreviewStage(s, preview) {
       <strong class="clip grow" title="${h(preview.relative)}">${h(preview.name)}</strong>
       ${curVer ? `<span class="wb-ver-chip">v${curVer.version_no} · ${h(SOURCE_LABEL[curVer.source] || curVer.source)}</span>` : ''}
       ${preview.kind === 'markdown' ? B('wb-toggle-md', s.wbMdRender === false ? 'BookOpen' : 'FileCode', s.wbMdRender === false ? '切换排版预览' : '切换源码与行号', '', 'compact outline', s.wbMdRender === false ? '排版' : '源码', 13) : ''}
-      ${preview.mode !== 'external' ? B('wb-open-local', 'ExternalLink', '用 ' + preview.opener + ' 打开', '', 'compact outline', preview.opener, 13) : ''}
+      ${preview.mode !== 'external' ? openerSplitButton(preview.openerId, preview.opener, { openAct: 'wb-open-local', menuAct: 'wb-open-menu' }) : ''}
       ${B('wb-add-manifest', 'Plus', '加入素材清单', '', 'compact', '入清单', 13)}
     </div>
     ${syncMsg ? `<div class="wb-sync-bar ${syncMsg.changed ? 'changed' : ''}">${I(syncMsg.changed ? 'CircleCheck' : 'RefreshCw', 13)}<span>${h(syncMsg.text)}</span></div>` : ''}

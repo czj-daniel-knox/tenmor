@@ -1,6 +1,6 @@
 import {$,$$,B,act,h,row,shortTime,checked,label,when,avatar} from './kit.js';
 import {reviewScope,scopeAnnotations,activity,context,changes,detail,detailBottom,filePanel,fileViewer,sideChat,sideChatBottom,panelHead,groups,contextKeys} from './panels.js';
-import {previewAnnotations,fmtTime} from './workbench.js';
+import {previewAnnotations,fmtTime,appBrandIcon} from './workbench.js';
 export function mountPanels(s) {
  const body=$('#panel-body'),footer=$('#panel-footer'),head=$('#panel-title');
  function updateTimeLabels(){
@@ -153,15 +153,35 @@ export function mountPanels(s) {
    s.showPanel('side');
    setTimeout(()=>$('#side-input')?.focus(),30);
  };
+ function showOpenerMenu(el,{openers=[],openerId='system',ruleId='',openWithAct='viewer-open-with',locateAct='viewer-locate',copyPath='',refreshAct=''}={}) {
+   const list=openers.length?openers:[{id:'system',name:'系统默认关联程序'}];
+   const itemsHtml=list.map(a=>`<button type="button" class="row opener-menu-row" ${act(openWithAct,a.id)}>${appBrandIcon(a.id,16)}<span class="grow clip">${h(a.name)}</span>${checked(a.id===openerId)}</button>`).join('');
+   const ruleSetHtml=(ruleId&&!s.plugin)?'<hr>'+row('prefs-tools','SlidersHorizontal','更改此类文件默认打开器'):'';
+   const extraHtml='<hr>'+(locateAct?row(locateAct,'FolderOpen','在文件夹中定位'):'')+(copyPath?row('copy-path','Copy','复制完整路径',copyPath):'')+(refreshAct?row(refreshAct,'RefreshCw','检测外部修改'):'');
+   s.pop(el,'<h5>选择本机软件打开</h5>'+itemsHtml+ruleSetHtml+extraHtml,'opener-pop','opener-menu');
+ }
+ function upsertViewerTab(entry) {
+   if(!Array.isArray(s.viewerTabs)) s.viewerTabs=[];
+   const idx=s.viewerTabs.findIndex(t=>t.id===entry.id);
+   if(idx>=0) s.viewerTabs[idx]={...s.viewerTabs[idx],...entry};
+   else {
+     s.viewerTabs.push(entry);
+     if(s.viewerTabs.length>10) s.viewerTabs.shift();
+   }
+   s.viewerTabId=entry.id;
+   s.viewer=s.viewerTabs.find(t=>t.id===entry.id)||entry;
+ }
  s.openFileInSidebar=async(ref,{allowExternal=false,allowDir=false,full=false}={})=>{
    if(!s.id)return;
    const id=s.id;
    const prev=s.panel&&s.panel!=='viewer'?s.panel:(s.lastPanel||'activity');
    s.lastPanel=prev;
    const normRef=String(ref||'').replace(/^file:\/\/\//i,'').replace(/#L\d+.*$|:\d+.*$/,'').replace(/\//g,'\\').toLowerCase();
+   const tabId=normRef||String(ref||'file').toLowerCase();
+   const shortTitle=String(ref||'').replace(/#L\d+.*$|:\d+.*$/,'').split(/[\\/]/).pop()||'文件预览';
    const dirMatch=s.allowedExternalDirs&&[...s.allowedExternalDirs].some(d=>normRef.startsWith(d+'\\'));
    const alreadyAllowed=allowExternal||dirMatch||s.allowedExternalFiles?.has(normRef)||s.allowedExternalFiles?.has(String(ref||'').toLowerCase());
-   s.viewer={ref,loading:true,full:!!full,mdRender:true,info:null,external:null,error:''};
+   upsertViewerTab({id:tabId,ref,title:shortTitle,loading:true,full:!!full,mdRender:true,sheetIdx:0,info:null,external:null,ambiguous:null,error:''});
    s.showPanel('viewer');
    try{
      const info=await s.api('reference',{id,ref,allow_external:alreadyAllowed,full});
@@ -175,22 +195,31 @@ export function mountPanels(s) {
          s.allowedExternalDirs.add(String(info.root).replace(/[\\/]+$/,'').toLowerCase());
        }
      }
-     s.viewer={ref,loading:false,full:!!full,mdRender:info.kind==='markdown',info,external:null,error:''};
+     const resolvedId=String(info.path||info.relative||tabId).replace(/\//g,'\\').toLowerCase();
+     if(resolvedId!==tabId && Array.isArray(s.viewerTabs)) {
+       const dup=s.viewerTabs.findIndex(t=>t.id===resolvedId);
+       if(dup>=0) s.viewerTabs=s.viewerTabs.filter(t=>t.id!==tabId);
+       else {
+         const cur=s.viewerTabs.find(t=>t.id===tabId);
+         if(cur) cur.id=resolvedId;
+       }
+     }
+     upsertViewerTab({id:resolvedId,ref,title:info.name||shortTitle,loading:false,full:!!full,mdRender:info.kind==='markdown',sheetIdx:0,info,external:null,ambiguous:null,error:''});
      s.drawPanel(true);
      setTimeout(()=>$('#panel-body .line-selected')?.scrollIntoView({block:'center'}),20);
    }catch(err){
      if(s.id!==id||s.panel!=='viewer')return;
      if(err?.code==='external_file'&&err.meta) {
-       s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:err.meta,ambiguous:null,error:''};
+       upsertViewerTab({id:tabId,ref,title:err.meta.name||shortTitle,loading:false,full:false,mdRender:false,info:null,external:err.meta,ambiguous:null,error:''});
        s.drawPanel(true);
        return;
      }
      if(err?.code==='ambiguous_file'&&err.meta) {
-       s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:err.meta,error:''};
+       upsertViewerTab({id:tabId,ref,title:err.meta.query||shortTitle,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:err.meta,error:''});
        s.drawPanel(true);
        return;
      }
-     s.viewer={ref,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:null,error:err?.message||'无法读取该文件'};
+     upsertViewerTab({id:tabId,ref,title:shortTitle,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:null,error:err?.message||'无法读取该文件'});
      s.drawPanel(true);
    }
  };
@@ -390,15 +419,32 @@ export function mountPanels(s) {
     s.workbench.subtab='files';
     s.workbench.preview=res;
     s.workbench.syncMsg=null;
+    s.wbSheetIdx=0;
     s.wbFocusAnn='';
     s.wbCsvAnchor='';
     s.wbAnnDraft={start_line:1,end_line:1,start_sec:0,end_sec:0,page:1,range:'',loc:''};
     s.drawPanel(true);
   },
+  'wb-sheet':idx=>{s.wbSheetIdx=Number(idx)||0;s.drawPanel(true);},
   'wb-open-local':async()=>{
     const p=s.workbench?.preview;if(!p)return;
     const r=await s.api('tools.open',{id:s.id,relative:p.relative,root:p.root||''});
     s.notice(`已调用 ${r.openedWith} 打开，保存后点「检测外部修改」同步新版本`);
+  },
+  'wb-open-menu':(_v,el)=>{
+    const p=s.workbench?.preview;if(!p)return;
+    showOpenerMenu(el,{openers:p.openers||[],openerId:p.openerId||'system',ruleId:p.ruleId||'',openWithAct:'wb-open-with',locateAct:'wb-locate-preview',copyPath:p.relative,refreshAct:'wb-refresh'});
+  },
+  'wb-open-with':async appId=>{
+    s.closeMenu();
+    const p=s.workbench?.preview;if(!p)return;
+    const r=await s.api('tools.open',{id:s.id,relative:p.relative,root:p.root||'',app_id:appId});
+    s.notice(`已使用 ${r.openedWith} 打开，保存后点「检测外部修改」同步`);
+  },
+  'wb-locate-preview':()=>{
+    s.closeMenu();
+    const p=s.workbench?.preview;if(!p)return;
+    return s.api('file.open',{id:s.id,relative:p.relative,root:p.root||'',reveal:true});
   },
   'wb-quick-open':async raw=>{
     const info=JSON.parse(decodeURIComponent(raw));
@@ -459,7 +505,7 @@ export function mountPanels(s) {
       const rng=String($('#wb-ann-cells')?.value||'').trim();
       anchor=rng?{type:'cell-range',range:rng}:{type:'whole',label:'整表批注'};
     }
-    else if(p.mode==='external'||isMdRendered) {
+    else if(p.mode==='external'||(p.mode==='office'&&p.officeKind==='docx')||isMdRendered) {
       const loc=String($('#wb-ann-loc')?.value||'').trim().slice(0,80);
       anchor=loc?{type:'whole',label:loc}:{type:'whole'};
     }
@@ -720,25 +766,63 @@ export function mountPanels(s) {
     '<hr><h5>状态</h5>'+row('filter-s','','所有状态','',checked(s.statusFilter===''))+groups.map(([n],i)=>row('filter-s','',n,String(i),checked(s.statusFilter===String(i)))).join('')),
   'filter-p':v=>{s.personFilter=v;s.drawPanel(true);},'filter-s':v=>{s.statusFilter=v;s.drawPanel(true);},
   'viewer-back':()=>s.showPanel(s.lastPanel||'activity'),
+  'viewer-wide':()=>{s.wbWide=!s.wbWide;s.layout();s.drawPanel(true);},
+  'viewer-tab':tabId=>{
+    const hit=(s.viewerTabs||[]).find(t=>t.id===tabId);
+    if(!hit)return;
+    s.viewerTabId=hit.id;
+    s.viewer=hit;
+    s.drawPanel(true);
+  },
+  'viewer-tab-close':tabId=>{
+    const list=(s.viewerTabs||[]).filter(t=>t.id!==tabId);
+    s.viewerTabs=list;
+    if(!list.length) {
+      s.viewerTabId='';s.viewer=null;
+      s.showPanel(s.lastPanel||'activity');
+      return;
+    }
+    if(s.viewerTabId===tabId) {
+      const next=list.at(-1);
+      s.viewerTabId=next.id;
+      s.viewer=next;
+    }
+    s.drawPanel(true);
+  },
+  'viewer-sheet':idx=>{if(s.viewer){s.viewer.sheetIdx=Number(idx)||0;s.drawPanel(true);}},
   'viewer-allow-ext':()=>{if(s.viewer?.ref)return s.openFileInSidebar(s.viewer.ref,{allowExternal:true});},
   'viewer-allow-ext-dir':()=>{if(s.viewer?.ref)return s.openFileInSidebar(s.viewer.ref,{allowExternal:true,allowDir:true});},
   'viewer-locate-ext':()=>{
     const p=s.viewer?.external?.path||s.viewer?.ref;
     if(p)return s.api('file.open',{id:s.id,relative:p,reveal:true,allow_external:true});
   },
-  'viewer-toggle-md':()=>{if(s.viewer){s.viewer.mdRender=!s.viewer.mdRender;s.drawPanel(true);}},
+  'viewer-toggle-md':()=>{if(s.viewer){s.viewer.mdRender=s.viewer.mdRender===false;s.drawPanel(true);}},
   'viewer-load-full':()=>{if(s.viewer?.ref)return s.openFileInSidebar(s.viewer.ref,{allowExternal:s.viewer.info?.scope==='external',full:true});},
   'viewer-locate':()=>{
+    s.closeMenu();
     const info=s.viewer?.info;if(!info)return;
     return s.api('file.open',{id:s.id,relative:info.scope==='project'?info.relative:info.path,reveal:true,root:info.scope==='project'?info.root:'',allow_external:info.scope==='external'});
   },
-  'viewer-open':()=>{
+  'viewer-open':async()=>{
     const info=s.viewer?.info;if(!info)return;
-    return s.api('file.open',{id:s.id,relative:info.scope==='project'?info.relative:info.path,reveal:false,root:info.scope==='project'?info.root:'',allow_external:info.scope==='external'});
+    const r=await s.api('file.open',{id:s.id,relative:info.scope==='project'?info.relative:info.path,reveal:false,root:info.scope==='project'?info.root:'',allow_external:info.scope==='external'});
+    if(r?.openedWith) s.notice(`已调用 ${r.openedWith} 打开`);
+  },
+  'viewer-open-menu':(_v,el)=>{
+    const info=s.viewer?.info;if(!info)return;
+    showOpenerMenu(el,{openers:info.openers||[],openerId:info.openerId||'system',ruleId:info.ruleId||'',openWithAct:'viewer-open-with',locateAct:'viewer-locate',copyPath:info.path||info.relative});
+  },
+  'viewer-open-with':async appId=>{
+    s.closeMenu();
+    const info=s.viewer?.info;if(!info)return;
+    const r=await s.api('file.open',{id:s.id,relative:info.scope==='project'?info.relative:info.path,reveal:false,root:info.scope==='project'?info.root:'',allow_external:info.scope==='external',app_id:appId});
+    if(r?.openedWith) s.notice(`已使用 ${r.openedWith} 打开`);
   },
   'viewer-zoom':()=>{
-    const info=s.viewer?.info;if(!info?.data)return;
-    s.dialog('preview',info.name,`<img alt="${h(info.name)}" src="data:${h(info.mime)};base64,${h(info.data)}">`,{extra:!!s.modal});
+    const info=s.viewer?.info;if(!info)return;
+    const src=info.mediaUrl||(info.data?`data:${info.mime};base64,${info.data}`:'');
+    if(!src)return;
+    s.dialog('preview',info.name,`<img alt="${h(info.name)}" src="${h(src)}">`,{extra:!!s.modal});
   },
   'side-clear':async()=>{
     if(!s.id)return;

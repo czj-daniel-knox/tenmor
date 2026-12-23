@@ -138,9 +138,82 @@ const wavRel = '音频/开场旁白.wav';
 fs.writeFileSync(path.join(ws, wavRel), makeDemoWav(3, 8000));
 env.artifacts.registerFile(env.id, ws, wavRel, { source: 'agent', memberName: 'Antigravity', note: '开场旁白试听轨' });
 
+/** 合成合法标准 ZIP（DEFLATE）用于生成真实可解析的 .docx / .xlsx 演示产物 */
+function makeDemoZip(entries) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (b) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < b.length; i += 1) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, content] of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const raw = Buffer.from(content, 'utf8');
+    const comp = zlib.deflateRawSync(raw);
+    const crc = crc32(raw);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(8, 8);
+    lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(comp.length, 18);
+    lh.writeUInt32LE(raw.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    locals.push(lh, nameBuf, comp);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4);
+    ch.writeUInt16LE(20, 6);
+    ch.writeUInt16LE(8, 10);
+    ch.writeUInt32LE(crc, 16);
+    ch.writeUInt32LE(comp.length, 20);
+    ch.writeUInt32LE(raw.length, 24);
+    ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, nameBuf);
+    offset += lh.length + nameBuf.length + comp.length;
+  }
+  const cdBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
 const docxRel = '文档/项目汇报.docx';
-fs.writeFileSync(path.join(ws, docxRel), Buffer.from('PK\x03\x04demo-docx-placeholder'));
+const demoDocxXml = `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>榫合 | Tenmor v3.1 项目交付汇报</w:t></w:r></w:p>
+  <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>核心进展：</w:t></w:r><w:r><w:t>已完成多 Agent 接入枢纽、三段式交付验收与多标签侧边栏直看工作台，支持无需切出应用直接审阅 Word、Excel、Markdown、代码与音视频。</w:t></w:r></w:p>
+  <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>关键模块验收清单</w:t></w:r></w:p>
+  <w:tbl>
+    <w:tr><w:tc><w:p><w:r><w:t>模块名称</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>接入方式</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>验收结论</w:t></w:r></w:p></w:tc></w:tr>
+    <w:tr><w:tc><w:p><w:r><w:t>多标签文件查看器</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>侧边栏内嵌 + 分体打开器</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>已实测通过</w:t></w:r></w:p></w:tc></w:tr>
+    <w:tr><w:tc><w:p><w:r><w:t>Antigravity 实时额度</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>agy usage JSON 免扣费</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>已实测通过</w:t></w:r></w:p></w:tc></w:tr>
+  </w:tbl>
+</w:body></w:document>`;
+fs.writeFileSync(path.join(ws, docxRel), makeDemoZip([['word/document.xml', demoDocxXml]]));
 env.artifacts.registerFile(env.id, ws, docxRel, { source: 'user', memberName: '用户', note: '正式汇报 Word 文档' });
+
+const xlsxRel = '数据/预算明细.xlsx';
+fs.writeFileSync(path.join(ws, xlsxRel), makeDemoZip([
+  ['xl/sharedStrings.xml', '<sst><si><t>分类</t></si><si><t>Q3 预算(元)</t></si><si><t>Q4 预算(元)</t></si><si><t>模型 API</t></si><si><t>设计素材</t></si></sst>'],
+  ['xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="季度汇总" r:id="rId1"/><sheet name="分项说明" r:id="rId2"/></sheets></workbook>'],
+  ['xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>'],
+  ['xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row><row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2"><v>1280</v></c><c r="C2"><v>1650</v></c></row><row r="3"><c r="A3" t="s"><v>4</v></c><c r="B3"><v>800</v></c><c r="C3"><v>920</v></c></row></sheetData></worksheet>'],
+  ['xl/worksheets/sheet2.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>说明项</t></is></c><c r="B1" t="inlineStr"><is><t>备注</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>API 估算</t></is></c><c r="B2" t="inlineStr"><is><t>按百万 Token 单价自动汇总</t></is></c></row></sheetData></worksheet>'],
+]));
+env.artifacts.registerFile(env.id, ws, xlsxRel, { source: 'agent', memberName: 'Codex', note: '预算多工作表 Excel' });
 
 // 写入真实结构的 UsageLedger 记录（含 API 单价计费）
 env.usageLedger.record({
@@ -307,15 +380,55 @@ try {
   assert.equal(await page.inputValue('#wb-ann-cells'), 'B2');
   await shot(page, '05b-workbench-csv');
 
-  // 5c. 预览 Word 外部打开卡片（应默认显示 Microsoft Word 打开器）
+  // 5c. 预览 Word 文档（应在侧边栏直接高保真内嵌渲染正文与表格 + 右上角带 Word 图标分体式「打开 ▾」按钮）
   await click(page, 'wb-back');
   await page.locator('.wb-file-main').filter({ hasText: '项目汇报.docx' }).click();
-  await page.locator('.wb-external-card').waitFor();
-  assert.match(await page.locator('.wb-external-card').textContent(), /Microsoft Word/);
-  await shot(page, '05c-workbench-word-opener');
+  await page.locator('.viewer-docx').waitFor();
+  assert.match(await page.locator('.viewer-docx').textContent(), /榫合 \| Tenmor v3\.1 项目交付汇报/);
+  assert.ok(await page.locator('.opener-split').isVisible());
+  await shot(page, '05c-workbench-word-direct');
+
+  // 5d. 预览 Excel 多工作表直看 + 切换第 2 张 Sheet
+  await click(page, 'wb-back');
+  await page.locator('.wb-file-main').filter({ hasText: '预算明细.xlsx' }).click();
+  await page.locator('.xlsx-sheets').waitFor();
+  await page.locator('.xlsx-sheets button').nth(1).click();
+  assert.match(await page.locator('.wb-csv').textContent(), /按百万 Token 单价自动汇总/);
+  await shot(page, '05d-workbench-xlsx-sheets');
+
+  // 5e. 演练图 2 风格：从对话消息链接打开多标签查看器 + 裸文件名直达 + 分体「打开 ▾」下拉菜单
+  env.store.appendMessage(env.id, {
+    sender: 'codex',
+    kind: 'answer',
+    summary: '已整理本轮交付文档，请直接点击审阅：`2026产品方案.md`、`项目汇报.docx`、`预算明细.xlsx`、`session.ts`。',
+  });
+  await page.reload();
+  await page.waitForSelector('#composer');
+  await page.locator('.local-ref').filter({ hasText: '2026产品方案.md' }).click();
+  await page.locator('.viewer-md').waitFor();
+  await page.locator('.local-ref').filter({ hasText: '项目汇报.docx' }).click();
+  await page.locator('.viewer-docx').waitFor();
+  await page.locator('.local-ref').filter({ hasText: 'session.ts' }).click();
+  await page.locator('.viewer-code').waitFor();
+  assert.equal(await page.locator('.viewer-tab').count(), 3, '应同时保留 3 个已打开文件标签');
+  await click(page, 'viewer-wide');
+  // 切回 2026产品方案.md 标签并展开右上角带 VS Code 图标的分体式「打开 ▾」菜单
+  await page.locator('.viewer-tab-main').filter({ hasText: '2026产品方案.md' }).click();
+  await page.locator('.viewer-md').waitFor();
+  await page.locator('[data-a="viewer-open-menu"]').click();
+  await page.locator('.opener-pop').waitFor();
+  await shot(page, '13-viewer-tabs-md-opener-menu');
+  await page.keyboard.press('Escape');
+  // 切到 Word 标签截图验证图 2 级多标签 Word 直读体验
+  await page.locator('.viewer-tab-main').filter({ hasText: '项目汇报.docx' }).click();
+  await page.locator('.viewer-docx').waitFor();
+  await shot(page, '14-viewer-tabs-docx-direct');
+  // 返回「产物」Tab 继续后续素材清单验证
+  await click(page, 'viewer-back');
+  await page.locator('.panel-head [data-a="tab"][data-v="files"]').click();
+  await page.locator('.wb-file-card').first().waitFor();
 
   // 6. 将多个产物加入素材清单，切到「素材清单」子 Tab 并填写角色说明
-  await click(page, 'wb-back');
   for (const name of ['2026产品方案.md', '架构蓝图.png', '开场旁白.wav']) {
     const card = page.locator('.wb-file-card').filter({ hasText: name });
     await card.locator('[data-a="wb-quick-manifest"]').click();

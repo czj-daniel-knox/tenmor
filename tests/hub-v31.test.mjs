@@ -642,3 +642,107 @@ test('HUB-25: 裸文件名与尾部路径自动在项目子目录解析，多同
   // 确实不存在的相对文件提示未找到，不误报项目之外
   assert.throws(() => previewReference(root, 'not-exists-file.mjs'), /未找到文件/);
 });
+
+test('HUB-26: 零依赖 OOXML 解析器支持 .docx 标题/表格直读与 .xlsx 多工作表直读，无效文件优雅降级', async t => {
+  const { parseDocxPreview, parseXlsxPreview } = await import('../studio/server/office-preview.mjs');
+  const { previewReference } = await import('../studio/server/desktop.mjs');
+  const zlib = await import('node:zlib');
+
+  // 构建最小合法标准 ZIP（STORE/DEFLATE 均支持，此处用 DEFLATE 检验真实解压链路）
+  const makeZip = (entries) => {
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[n] = c >>> 0;
+    }
+    const crc32 = (b) => {
+      let c = 0xffffffff;
+      for (let i = 0; i < b.length; i += 1) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const [name, content] of entries) {
+      const nameBuf = Buffer.from(name, 'utf8');
+      const raw = Buffer.from(content, 'utf8');
+      const comp = zlib.deflateRawSync(raw);
+      const crc = crc32(raw);
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0);
+      lh.writeUInt16LE(20, 4);
+      lh.writeUInt16LE(8, 8);
+      lh.writeUInt32LE(crc, 14);
+      lh.writeUInt32LE(comp.length, 18);
+      lh.writeUInt32LE(raw.length, 22);
+      lh.writeUInt16LE(nameBuf.length, 26);
+      locals.push(lh, nameBuf, comp);
+
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0);
+      ch.writeUInt16LE(20, 4);
+      ch.writeUInt16LE(20, 6);
+      ch.writeUInt16LE(8, 10);
+      ch.writeUInt32LE(crc, 16);
+      ch.writeUInt32LE(comp.length, 20);
+      ch.writeUInt32LE(raw.length, 24);
+      ch.writeUInt16LE(nameBuf.length, 28);
+      ch.writeUInt32LE(offset, 42);
+      centrals.push(ch, nameBuf);
+      offset += lh.length + nameBuf.length + comp.length;
+    }
+    const cdBuf = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cdBuf, eocd]);
+  };
+
+  const root = mkDir('hub-office-');
+  const docxPath = path.join(root, 'report.docx');
+  const docxXml = `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>项目验收总结</w:t></w:r></w:p>
+    <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>核心结论：</w:t></w:r><w:r><w:t>全部模块已通过实测。</w:t></w:r></w:p>
+    <w:tbl><w:tr><w:tc><w:p><w:r><w:t>模块</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>状态</w:t></w:r></w:p></w:tc></w:tr>
+    <w:tr><w:tc><w:p><w:r><w:t>侧边栏查看器</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>已通过</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+  </w:body></w:document>`;
+  fs.writeFileSync(docxPath, makeZip([['word/document.xml', docxXml]]));
+
+  const parsedDoc = parseDocxPreview(docxPath);
+  assert.equal(parsedDoc.stats.tables, 1);
+  assert.equal(parsedDoc.blocks[0].type, 'heading');
+  assert.equal(parsedDoc.blocks[0].text, '项目验收总结');
+  assert.equal(parsedDoc.blocks[2].type, 'table');
+  assert.equal(parsedDoc.blocks[2].rows[1][0], '侧边栏查看器');
+
+  const xlsxPath = path.join(root, 'metrics.xlsx');
+  fs.writeFileSync(xlsxPath, makeZip([
+    ['xl/sharedStrings.xml', '<sst><si><t>季度</t></si><si><t>营收</t></si><si><t>Q4</t></si></sst>'],
+    ['xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="总览" r:id="rId1"/><sheet name="明细" r:id="rId2"/></sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>'],
+    ['xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>98.5</v></c></row></sheetData></worksheet>'],
+    ['xl/worksheets/sheet2.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>说明</t></is></c></row></sheetData></worksheet>'],
+  ]));
+  const parsedXlsx = parseXlsxPreview(xlsxPath);
+  assert.equal(parsedXlsx.sheets.length, 2);
+  assert.equal(parsedXlsx.sheets[0].name, '总览');
+  assert.deepEqual(parsedXlsx.sheets[0].rows[1], ['Q4', '98.5']);
+  assert.equal(parsedXlsx.sheets[1].name, '明细');
+
+  // 通过 previewReference 直接侧边栏读取 .docx 与 .xlsx
+  const refDoc = previewReference(root, 'report.docx');
+  assert.equal(refDoc.kind, 'docx');
+  assert.equal(refDoc.docx.stats.tables, 1);
+  const refXlsx = previewReference(root, 'metrics.xlsx');
+  assert.equal(refXlsx.kind, 'xlsx');
+  assert.equal(refXlsx.xlsx.sheets.length, 2);
+
+  // 无效二进制伪装文件优雅返回 null
+  const bad = path.join(root, 'corrupt.docx');
+  fs.writeFileSync(bad, Buffer.from([1, 2, 3, 4]));
+  assert.equal(parseDocxPreview(bad), null);
+});

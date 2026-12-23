@@ -1,14 +1,25 @@
 import {usageNote} from './controls.js';
 import {act,B,I,row,h,base,when,shortTime,avatar,prose,highlightCode,label,modelFull,elapsed,empty,bytes,workspaceDirs} from './kit.js';
 import {fileLine} from './chat.js';
-import {workbenchPanel} from './workbench.js';
+import {workbenchPanel,appBrandIcon,openerSplitButton,renderDocxView,renderXlsxView,renderCsvTable} from './workbench.js';
 
 export const tabs=[['activity','活动'],['diff','变更'],['files','产物'],['context','上下文'],['side','追问']];
 export function panelHead(s) {
  if(s.taskId) return `<header class="panel-head">${B('back','ArrowLeft','全部活动','','back','全部活动')}<span class="grow"></span>${B('refresh-detail','RefreshCw','刷新任务')}${B('close-panel','X','关闭')}</header>`;
  if(s.panel==='viewer') {
-   const title=s.viewer?.info?.name||s.viewer?.external?.name||'文件预览';
-   return `<header class="panel-head">${B('viewer-back','ArrowLeft','返回','','back','返回')}<span class="viewer-head-title clip" title="${h(s.viewer?.info?.path||s.viewer?.external?.path||title)}">${h(title)}</span><span class="grow"></span>${B('close-panel','X','关闭')}</header>`;
+   const vTabs=s.viewerTabs||[];
+   const activeId=s.viewerTabId||'';
+   const tabStrip=vTabs.length
+     ? `<div class="viewer-tabs-strip">${vTabs.map(t=>{
+         const on=t.id===activeId;
+         const name=t.info?.name||t.external?.name||t.title||'文件预览';
+         return `<div class="viewer-tab ${on?'on':''}">
+           <button type="button" class="viewer-tab-main" ${act('viewer-tab',t.id)} title="${h(t.info?.relative||t.info?.path||t.ref||name)}">${I('FileText',13)}<span class="clip">${h(name)}</span></button>
+           <button type="button" class="viewer-tab-x" ${act('viewer-tab-close',t.id)} title="关闭此标签" aria-label="关闭标签">${I('X',11)}</button>
+         </div>`;
+       }).join('')}</div>`
+     : `<span class="viewer-head-title clip">${h(s.viewer?.info?.name||s.viewer?.external?.name||'文件预览')}</span>`;
+   return `<header class="panel-head viewer-tabs-head">${B('viewer-back','ArrowLeft','返回主面板','','tiny','',15)}${tabStrip}<span class="grow"></span>${B('viewer-wide',s.wbWide?'PanelRight':'ZoomIn',s.wbWide?'恢复常规宽度':'加宽查看窗口','','tiny','',14)}${B('close-panel','X','关闭')}</header>`;
  }
  const openAnn=(s.room?.annotations||[]).filter(a=>a.status==='open').length;
  const sideCount=(s.sideChat?.items||[]).filter(i=>i.role==='assistant').length;
@@ -139,8 +150,21 @@ export function fileViewer(s) {
  const isMd=info.kind==='markdown';
  const mdRendered=isMd&&v.mdRender!==false;
  let contentHtml='';
- if(info.kind==='image'&&info.data) {
-   contentHtml=`<div class="viewer-image-wrap"><img src="data:${h(info.mime)};base64,${h(info.data)}" alt="${h(info.name)}" ${act('viewer-zoom')}></div>`;
+ if(info.kind==='image'&&(info.mediaUrl||info.data)) {
+   const src=info.mediaUrl?info.mediaUrl:`data:${info.mime};base64,${info.data}`;
+   contentHtml=`<div class="viewer-image-wrap"><img src="${h(src)}" alt="${h(info.name)}" ${act('viewer-zoom')}></div>`;
+ } else if(info.kind==='docx'&&info.docx) {
+   contentHtml=renderDocxView(info.docx);
+ } else if(info.kind==='xlsx'&&info.xlsx) {
+   contentHtml=renderXlsxView(info.xlsx,v.sheetIdx||0,{sheetAct:'viewer-sheet'});
+ } else if(info.kind==='csv'&&info.text!=null) {
+   contentHtml=renderCsvTable(info.text,'',{cellAct:''});
+ } else if(info.kind==='audio'&&info.mediaUrl) {
+   contentHtml=`<div class="wb-audio-stage"><div class="wb-media-badge">${I('Activity',18)}<strong>${h(info.name)}</strong><small>${bytes(info.bytes)}</small></div><audio controls preload="metadata" src="${h(info.mediaUrl)}"></audio></div>`;
+ } else if(info.kind==='video'&&info.mediaUrl) {
+   contentHtml=`<div class="wb-video-stage"><video controls preload="metadata" src="${h(info.mediaUrl)}"></video></div>`;
+ } else if(info.kind==='pdf'&&info.mediaUrl) {
+   contentHtml=`<div class="wb-pdf-stage"><iframe src="${h(info.mediaUrl)}" title="${h(info.name)}"></iframe></div>`;
  } else if(info.text!=null) {
    if(mdRendered) {
      contentHtml=`<div class="viewer-md prose">${prose(info.text)}</div>`;
@@ -155,22 +179,24 @@ export function fileViewer(s) {
      contentHtml=`<div class="viewer-code">${rows}</div>`;
    }
  } else {
-   contentHtml=`<div class="empty-mini">${I('File',24)}<b>无法内嵌预览该二进制文件</b><span>可在文件夹中定位或用系统默认程序打开。</span></div>`;
+   contentHtml=`<div class="wb-external-card">${I('FileText',24)}<strong>${h(info.name)}</strong><p class="hint">此格式暂不支持内嵌渲染，可点击右上角用本机专业软件打开查看。</p><div class="buttons">${B('viewer-open','ExternalLink','用 '+(info.opener||'默认程序')+' 打开','','primary compact','用 '+(info.opener||'默认程序')+' 打开',14)}${B('viewer-locate','FolderOpen','在文件夹中定位','','outline compact','定位文件',14)}</div></div>`;
  }
+ const rawCrumb=String(info.relative||info.path||info.name||'').replace(/\\/g,'/');
+ const crumbParts=rawCrumb.split('/').filter(Boolean);
+ const crumbText=crumbParts.length>3?`… / ${crumbParts.slice(-2).join(' / ')}`:crumbParts.join(' / ');
  return `<div class="panel-pad viewer-wrap">
-   <div class="viewer-meta">
-     <span class="viewer-scope ${h(info.scope||'project')}">${h(scopeLabel)}</span>
-     ${info.bytes!=null?`<small>${bytes(info.bytes)}</small>`:''}
-     ${info.count?`<small>共 ${info.count} 行</small>`:''}
-     <span class="grow"></span>
-     ${isMd?B('viewer-toggle-md',mdRendered?'FileCode':'BookOpen',mdRendered?'查看源码':'排版预览','','compact',mdRendered?'源码':'排版',13):''}
-     ${info.truncated&&!v.full?B('viewer-load-full','ScrollText','加载全文','','compact','全文',13):''}
-   </div>
-   <div class="viewer-path-bar">
-     <code class="clip" title="${h(info.path||info.relative)}">${h(info.relative||info.path)}</code>
-     ${B('copy-path','Copy','复制路径',info.path||info.relative,'tiny','',13)}
-     ${B('viewer-locate','FolderOpen','在文件夹中定位','','tiny','',13)}
-     ${info.canOpen?B('viewer-open','ExternalLink','用默认程序打开','','tiny','',13):''}
+   <div class="viewer-subbar">
+     <div class="viewer-crumb-group clip" title="${h(info.path||info.relative)}">
+       ${info.scope!=='project'?`<span class="viewer-scope ${h(info.scope||'project')}">${h(scopeLabel)}</span>`:''}
+       <span class="viewer-crumb clip">${h(crumbText)}</span>
+       <small class="viewer-size">${info.bytes!=null?bytes(info.bytes):''}${info.count?` · ${info.count} 行`:''}</small>
+     </div>
+     <div class="viewer-sub-ops">
+       ${isMd?B('viewer-toggle-md',mdRendered?'FileCode':'BookOpen',mdRendered?'查看源码与行号':'排版预览','','compact outline',mdRendered?'源码':'排版',13):''}
+       ${info.truncated&&!v.full?B('viewer-load-full','ScrollText','加载全文','','compact outline','全文',13):''}
+       ${info.canOpen?openerSplitButton(info.openerId,info.opener,{openAct:'viewer-open',menuAct:'viewer-open-menu'}):''}
+       ${B('copy-path','Copy','复制完整路径',info.path||info.relative,'tiny','',13)}
+     </div>
    </div>
    ${contentHtml}
  </div>`;
