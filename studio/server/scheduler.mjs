@@ -23,6 +23,7 @@ export class Scheduler extends Journal {
     this.registry=deps.registry;this.execute=deps.execute;this.materials=deps.materials;
     this.reviews=deps.reviews||null;this.worktrees=deps.worktrees||null;
     this.usageLedger=deps.usageLedger||null;this.artifacts=deps.artifacts||null;
+    if(this.artifacts)this.artifacts.onChange=(id,art)=>this.markRunsStaleForArtifact(id,art);
     this.maxConcurrency=Number(deps.maxConcurrency||2);
     this.active=new Map();
     this.externalClaims=new Map();
@@ -31,27 +32,28 @@ export class Scheduler extends Journal {
     this.sessionApprovals=new Map();
   }
   clearSessionApprovals(id){if(id)this.sessionApprovals.delete(id);}
-  _workspaceLockKey(t){
-    if(!t||t.unassigned||t.permission_mode!=='workspace-write'||!t.workspace)return '';
-    return path.resolve(t.workspace).replace(/[\\/]+$/,'').toLowerCase();
+  acquireWorkspace(t){
+    for(const id of this.externalClaims.keys())this._pruneClaim(id);
+    return this.resourceLocks.acquire(t);
   }
   _pruneClaim(id){
     const c=this.externalClaims.get(id);
-    if(c&&Date.now()>c.expiresAt)this.externalClaims.delete(id);
+    if(c&&Date.now()>=c.expiresAt)this.releaseExternal(id,c.claim_id);
     return this.externalClaims.get(id)||null;
   }
-  busy(id){return this.active.has(id)||!!this._pruneClaim(id);}
+  busy(id){return this.active.has(id)||!!this._pruneClaim(id)||this.workspaceLocks.has(id);}
   claimExternal(id,{owner='mcp',title='',ttlMs=20*60*1000}={}){
     validId(id);
     check(!this.busy(id),'该会话正在执行协作任务，请先等待当前任务完成或通过活动页补充要求',409);
     const claim={claim_id:uid('claim'),owner,title:label(title),created_at:now(),expiresAt:Date.now()+ttlMs};
+    this.acquireWorkspace(this.store.getThread(id));
     this.externalClaims.set(id,claim);
     return {ok:true,claim_id:claim.claim_id};
   }
   releaseExternal(id,claimId=''){
     const c=this.externalClaims.get(id);
     if(!c)return;
-    if(!claimId||c.claim_id===claimId)this.externalClaims.delete(id);
+    if(c.claim_id===claimId){this.externalClaims.delete(id);this.resourceLocks.release(id);}
   }
   async captureWatch(w,tail,text,git,dryRun) {
     const id=w.thread_id,t=this.store.getThread(id);
@@ -311,6 +313,7 @@ export class Scheduler extends Journal {
   }
   start(t,data) {
     const id=t.thread_id,all=this.registry.list();
+    check(!this.busy(id),'该会话正在执行其他任务，请稍后重试',409);
     const cfg=this.store.getStudioConfig();
     const members=t.participants.map((p,i)=>{
       const c=all.find(q=>q.id===p.connection_id);
@@ -324,14 +327,15 @@ export class Scheduler extends Journal {
     check(member.available,member.name+' 的连接未就绪，请在设置中检查');
     check(data.target||member.kind!=='api','只有本地 Agent 可以负责分工');
     check(!data.origin?.startsWith('mcp')||member.kind!=='api','模型派发的请求不能绕过材料确认');
-    const lockRes=this.resourceLocks.acquire(t);
     const contextSnapshot=freezeSharedContext(this.store.getContext(id));
     const run={id:uid('r'),thread_id:id,title:label(data.body),text:data.text,target:data.target,...stamp(),tasks:[],status:'running',
       strategy:t.strategy||'auto',lead_id:t.lead_id,attachments:data.attachments,permission:t.permission_mode,retry_of:data.retry_of||'',from_task:data.task_id||'',
       ...(contextSnapshot?{contextSnapshot}:{})};
-    const x={id,run,t,data,members,member,additions:[],cancel:false,tasks:new Map(),wsLocked:lockRes.locked,attachments:this.materials.selected(id,data.attachments),contextSnapshot};
+    const x={id,run,t,data,members,member,additions:[],cancel:false,tasks:new Map(),attachments:this.materials.selected(id,data.attachments),contextSnapshot};
     run.key=comparable(x);
     run.initialContext=member.session_id?digest(member.session_id):'';
+    // 同步准备就绪后再加锁，初始化异常不占用项目。
+    this.acquireWorkspace(t);
     this.active.set(id,x);
     try {
       const q=this.store.change(id,t=>{
@@ -354,6 +358,7 @@ export class Scheduler extends Journal {
       run.status=x.cancel?'cancelled':quota(e)?'quota':'failed';
     }).finally(()=>this.complete(x));
     x.done.catch(()=>{
+      if(this.active.get(id)!==x)return;
       this.active.delete(id);
       this.resourceLocks.release(id);
     });
@@ -495,6 +500,7 @@ export class Scheduler extends Journal {
         doneIdx.add(idx);
       }
     };
+    try {
     while(!x.cancel&&doneIdx.size<work.length){
       let progressed=false;
       for(let idx=0;idx<work.length;idx++){
@@ -536,7 +542,10 @@ export class Scheduler extends Journal {
         break;
       }
     }
-    if(inFlight.size>0) await Promise.allSettled(inFlight.values());
+    } finally {
+      // 一个并发分支异常时也要等待其他写入结束，之后才能释放项目锁。
+      if(inFlight.size>0) await Promise.allSettled(inFlight.values());
+    }
     if(x.cancel)return;
     this.absorb(x);
     if(x.additions.length)run.supplements=[...x.additions];
@@ -608,7 +617,9 @@ export class Scheduler extends Journal {
     run.accounting=account(x,this.runs(id));
     this.save(run);
     if(this.reviews&&run.status==='completed') {
-      try {this.reviews.markRespondedByRun(id,run.id);} catch {}
+      try {
+        if(this.reviews.markRespondedByRun(id,run.id))this.publish('review',id,{annotations:this.reviews.list(id)});
+      } catch {}
     }
     this.publish('thread',id,{thread:this.store.finishRound(id,run.status==='completed'?'idle':run.status)});
     this.active.delete(id);
@@ -721,6 +732,7 @@ export class Scheduler extends Journal {
     const {id,t,run}=x;
     const ctrl=new AbortController();
     const attemptId=uid('att');
+    const current=()=>x.tasks.get(task.id)?.attemptId===attemptId&&task.attempt_id===attemptId;
     const tc={task,member,attemptId,controller:ctrl,control:null,ticket:null};
     x.tasks.set(task.id,tc);
     task.attempt_id=attemptId;
@@ -743,11 +755,13 @@ export class Scheduler extends Journal {
         includeContext:Boolean(includeContext),
         injectedContext:Boolean(x.injectedContext),
       });
+      check(gate.allowed,gate.note,403);
       const needApiConfirm=gate.needMaterialConfirm;
       if(needApiConfirm) {
         const answer=await this.ask(x,task,{type:'materials',title:'确认发送给 '+member.name+' 的材料',text:task.instruction,
           model:member.model,service:connection.url,wanted:task.wanted,available:x.attachments.map(describe),
           preselected:materials.map(a=>a.id),includeContext:!!includeContext},tc);
+        if(!current())return;
         if(!answer) {task.status='declined';task.step='未授权发送';return;}
         ({text,materials,includeContext}=answer);
       }
@@ -794,6 +808,7 @@ export class Scheduler extends Journal {
       let wtBinding=null;
       if(!api && run.permission==='worktree' && this.worktrees && member.driver!=='cli') {
         wtBinding=await this.worktrees.ensure({threadId:id,memberId:member.id,projectRoot:workCwd,sessionId:member.session_id});
+        if(!current())return;
         workCwd=wtBinding.worktreePath;
         task.worktree_id=wtBinding.id;
         Object.assign(member,{isolated:true,worktree_id:wtBinding.id,worktree_path:wtBinding.worktreePath});
@@ -806,11 +821,11 @@ export class Scheduler extends Journal {
         materials=materials.map(a=>a.text?.length>512&&x.attachments.filter(v=>v.name===a.name).length===1&&
           earlier.some(p=>p.sent?.some(b=>b.id===a.id))?{...a,reuse:true}:a);
       }
-      const isCurrentAttempt=()=>x.tasks.get(task.id)?.attemptId===attemptId&&task.attempt_id===attemptId;
+      const isCurrentAttempt=()=>current()&&!ctrl.signal.aborted;
       const ctx={member:{...member},connection,phase:task.phase,title:task.title,signal:ctrl.signal,
         runId:run.id,taskId:task.id,attemptId,
         recoverText,
-        onRecover:()=>{delete task.reusedChars;delete task.reusedCount;},
+        onRecover:()=>{if(!isCurrentAttempt())return;delete task.reusedChars;delete task.reusedCount;},
         text,materials,bind:binding=>{
           if(ctrl.signal.aborted||!isCurrentAttempt())return;
           const merged=wtBinding?{...binding,isolated:true,worktree_id:wtBinding.id,worktree_path:wtBinding.worktreePath}:binding;
@@ -824,7 +839,7 @@ export class Scheduler extends Journal {
         reportUsage:usage=>{if(usage&&isCurrentAttempt())task.usage=usage;},
         control:c=>{if(isCurrentAttempt())tc.control=c;},
         event:data=>{if(isCurrentAttempt() && !ctrl.signal.aborted) this.event(run,task,{...data,attempt_id:attemptId});},
-        ask:req=>this.ask(x,task,req,tc)
+        ask:req=>isCurrentAttempt()?this.ask(x,task,req,tc):Promise.resolve(false)
       };
       if(api) {
         ctx.approvedContext=includeContext?this.history(id,member):[];
@@ -832,7 +847,7 @@ export class Scheduler extends Journal {
       } else {
         const cfg=this.store.getStudioConfig();
         const approval=effectiveApproval(member,t,cfg);
-        const allowedDirs=Array.isArray(t.workspaces)&&t.workspaces.length?t.workspaces:[workCwd];
+        const allowedDirs=wtBinding?[workCwd]:Array.isArray(t.workspaces)&&t.workspaces.length?t.workspaces:[workCwd];
         Object.assign(ctx,{cwd:workCwd,permission:run.permission,approval,allowedDirs,sessionDir:path.join(this.store.dataDir,'sessions',member.id),
           history:['acp','antigravity'].includes(member.kind)?JSON.stringify(this.history(id,member)).slice(-24000):''});
       }
@@ -847,6 +862,7 @@ export class Scheduler extends Journal {
         task.reusedChars=materials.reduce((n,a)=>n+(a.reuse?a.text.length:0),0);
       }
       const res=await this.execute(ctx);
+      if(!current())return;
       ctrl.signal.throwIfAborted();
       check(res?.text?.trim(),'成员没有返回有效答复');
       task.result=res.text.trim();
@@ -864,10 +880,14 @@ export class Scheduler extends Journal {
       }
       if(this.artifacts&&task.files?.length) {
         try {
-          const baseDir=wtBinding?.worktreePath||t.workspace||this.store.defaultWorkspace;
-          this.artifacts.syncTouchedFiles(id,baseDir,task.files,{
+          const roots=wtBinding?[wtBinding.worktreePath]:t.workspaces?.length?t.workspaces:[t.workspace||this.store.defaultWorkspace];
+          const synced=this.artifacts.syncTouchedFiles(id,roots,task.files,{
             source:'agent',runId:run.id,taskId:task.id,memberName:member.name,
           });
+          if(synced.length){
+            task.artifact_ids=synced.map(a=>a.id);
+            this.publish('artifacts',id,{artifacts:this.artifacts.list(id)});
+          }
         } catch {}
       }
       if((res.actualModel&&res.actualModel!==task.model)||(res.actualEffort&&res.actualEffort!==task.effort))run.changed=true;
@@ -878,16 +898,18 @@ export class Scheduler extends Journal {
         this.event(run,task,{kind:'blocked',title:'成员报告受阻',output:task.error});
       }else{task.status='completed';task.step='已完成';}
     } catch(e) {
+      if(!current())return;
       task.status=ctrl.signal.aborted?'cancelled':quota(e)?'quota':'failed';
       if(e.recoverable||e.code==='session_corrupt')task.recoverable=true;
       task.error=ctrl.signal.aborted?(task.driver==='desktop'?'已停止跟踪，请在旧版 Antigravity 中确认执行状态':'已停止'):safeText(e.message,6000);
       this.event(run,task,{kind:'error',title:task.error.slice(0,160),output:task.error,status:task.status});
     } finally {
-      task.ended_at=now();
-      attemptRecord.ended_at=task.ended_at;
+      attemptRecord.ended_at=now();
+      if(!current()){attemptRecord.status='cancelled';return;}
+      task.ended_at=attemptRecord.ended_at;
       attemptRecord.status=task.status;
       if(task.error) attemptRecord.error=task.error.slice(0,200);
-      if(x.tasks.get(task.id)?.attemptId===attemptId) x.tasks.delete(task.id);
+      x.tasks.delete(task.id);
       this.save(run,task);
     }
   }

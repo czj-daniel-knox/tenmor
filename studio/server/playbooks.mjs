@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { check, read, write, uid, now } from '../../shared/io.mjs';
+import { check, read, write, uid, now, validId } from '../../shared/io.mjs';
 
 /**
  * 轻量结构化协作剧本（Playbooks）：
@@ -72,6 +72,7 @@ export class PlaybookStore {
     const rawSteps = Array.isArray(input.steps) ? input.steps : [];
     check(rawSteps.length >= 1 && rawSteps.length <= 8, '请至少配置 1 到 8 个协作步骤');
     const steps = rawSteps.map((st, idx) => {
+      check(st && typeof st === 'object', `第 ${idx + 1} 步无效`);
       const title = String(st.title || '').trim().slice(0, 80);
       const instruction = String(st.instruction || '').trim().slice(0, 1200);
       check(title && instruction, `第 ${idx + 1} 步标题与说明不能为空`);
@@ -84,8 +85,8 @@ export class PlaybookStore {
       };
     });
     const custom = read(this.file, []);
-    const isEdit = input.id && !String(input.id).startsWith('builtin-');
-    const id = isEdit ? String(input.id) : uid('pb');
+    const id = input.id ? validId(input.id) : uid('pb');
+    check(!id.startsWith('builtin-'), '内置协作剧本不可覆盖');
     const item = {
       id,
       name,
@@ -105,6 +106,7 @@ export class PlaybookStore {
     check(id && !String(id).startsWith('builtin-'), '内置协作剧本不可删除');
     const custom = read(this.file, []);
     const next = custom.filter((x) => x.id !== id);
+    check(next.length !== custom.length, '协作剧本不存在', 404);
     write(this.file, next);
     return { ok: true, items: this.list() };
   }

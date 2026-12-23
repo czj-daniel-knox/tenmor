@@ -18,10 +18,13 @@ function normalizeAnchor(raw, fallbackStart, fallbackEnd, fallbackSide) {
   if (!raw || typeof raw !== 'object' || !VALID_ANCHOR_TYPES.has(raw.type)) {
     return { type: 'text-range', start_line: fallbackStart, end_line: fallbackEnd, side: fallbackSide };
   }
+  for (const key of ['x', 'y', 'w', 'h', 'page', 'start_line', 'end_line', 'start_sec', 'end_sec']) {
+    if (raw[key] != null) check(Number.isFinite(Number(raw[key])), '无效的批注坐标');
+  }
   switch (raw.type) {
     case 'text-range': {
-      const s = Math.max(1, Math.min(1e7, Number(raw.start_line) || fallbackStart));
-      const e = Math.max(s, Math.min(1e7, Number(raw.end_line) || fallbackEnd));
+      const s = Math.max(1, Math.min(1e7, Math.floor(Number(raw.start_line)) || fallbackStart));
+      const e = Math.max(s, Math.min(1e7, Math.floor(Number(raw.end_line)) || fallbackEnd));
       return { type: 'text-range', start_line: s, end_line: e, side: VALID_SIDE.has(raw.side) ? raw.side : fallbackSide };
     }
     case 'time-range': {
@@ -30,20 +33,17 @@ function normalizeAnchor(raw, fallbackStart, fallbackEnd, fallbackSide) {
       return { type: 'time-range', start_sec: Number(s.toFixed(2)), end_sec: Number(e.toFixed(2)) };
     }
     case 'region': {
-      const clamp = (v) => Math.max(0, Math.min(100, Number(Number(v || 0).toFixed(1))));
-      return {
-        type: 'region',
-        x: clamp(raw.x),
-        y: clamp(raw.y),
-        w: Math.max(1, clamp(raw.w)),
-        h: Math.max(1, clamp(raw.h)),
-        unit: raw.unit === 'px' ? 'px' : 'percent',
-      };
+      const px = raw.unit === 'px';
+      const clamp = (v, min, max) => Number(Math.max(min, Math.min(max, Number(v || 0))).toFixed(1));
+      const bound = px ? Number.MAX_SAFE_INTEGER : 100;
+      const x = clamp(raw.x, 0, bound - 1), y = clamp(raw.y, 0, bound - 1);
+      return { type: 'region', x, y, w: clamp(raw.w, 1, bound - x), h: clamp(raw.h, 1, bound - y), unit: px ? 'px' : 'percent' };
     }
     case 'page-region': {
+      if (raw.w != null || raw.h != null) check(raw.w > 0 && raw.h > 0 && (raw.x ?? 0) >= 0 && (raw.y ?? 0) >= 0, '无效的页面选区');
       return {
         type: 'page-region',
-        page: Math.max(1, Math.min(10000, Number(raw.page) || 1)),
+        page: Math.max(1, Math.min(10000, Math.floor(Number(raw.page)) || 1)),
         ...(raw.w ? { x: Number(raw.x || 0), y: Number(raw.y || 0), w: Number(raw.w || 0), h: Number(raw.h || 0) } : {}),
       };
     }
@@ -79,7 +79,7 @@ export function describeAnchor(item) {
     return `画面区域 (${a.x}${u}, ${a.y}${u}, ${a.w}${u}×${a.h}${u})`;
   }
   if (a.type === 'page-region') {
-    return `第 ${a.page} 页`;
+    return `第 ${a.page} 页` + (a.w ? ` (${a.x}, ${a.y}, ${a.w}×${a.h})` : '');
   }
   if (a.type === 'cell-range') {
     return `${a.sheet ? a.sheet + '!' : ''}${a.range}`;
@@ -103,11 +103,11 @@ export class ReviewStore {
   add(threadId, input = {}) {
     validId(threadId);
     const file = String(input.file || '').replace(/\\/g, '/');
-    check(file && file.length <= 500 && !file.includes('..'), '批注文件路径无效');
+    check(file && file.length <= 500 && !file.startsWith('/') && !file.includes(':') && !file.split('/').includes('..') && !/[\x00-\x1f]/.test(file), '批注文件路径无效');
     const comment = String(input.comment || '').trim();
     check(comment && comment.length <= 8000, '请输入 1 到 8000 个字符的批注内容');
-    const start = Math.max(1, Math.min(1e7, Number(input.start_line) || 1));
-    const end = Math.max(start, Math.min(1e7, Number(input.end_line) || start));
+    const start = Math.max(1, Math.min(1e7, Math.floor(Number(input.start_line)) || 1));
+    const end = Math.max(start, Math.min(1e7, Math.floor(Number(input.end_line)) || start));
     const side = VALID_SIDE.has(input.side) ? input.side : 'new';
     const anchor = normalizeAnchor(input.anchor, start, end, side);
     const item = {
@@ -117,7 +117,7 @@ export class ReviewStore {
       artifact_id: String(input.artifact_id || '').slice(0, 64),
       version_id: String(input.version_id || '').slice(0, 64),
       anchor,
-      side,
+      side: anchor.side || side,
       start_line: anchor.type === 'text-range' ? anchor.start_line : start,
       end_line: anchor.type === 'text-range' ? anchor.end_line : end,
       snippet: String(input.snippet || '').slice(0, 2400),
@@ -195,6 +195,7 @@ export class ReviewStore {
       }
     }
     if (dirty) write(this.file(threadId), items);
+    return dirty;
   }
 }
 

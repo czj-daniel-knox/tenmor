@@ -115,17 +115,30 @@ export function parseAntigravityUsageStdout(stdout) {
   const text = String(stdout || '');
   let errorMsg = '';
   let spentTurn = false;
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line.startsWith('{')) continue;
-    let obj;
-    try {
-      obj = JSON.parse(line);
-    } catch {
-      continue;
+  let result;
+  // CLI 可输出多行 JSON 或夹杂日志的 JSONL。先收集完整记录，避免漏掉后置的扣费信号。
+  const records = [];
+  const lines = text.trim().split(/\r?\n/);
+  try {
+    records.push(JSON.parse(text.trim()));
+  } catch {
+    // 对带前后日志的美化输出按顶层闭合行分段，损坏的行不能吞掉后续轮次信号。
+    let start = -1;
+    for (const [i, raw] of lines.entries()) {
+      const line = raw.trim();
+      if (line.startsWith('{') || line.startsWith('[')) {
+        try { records.push(JSON.parse(line)); continue; } catch {}
+        if (line === '{' || line === '[') start = start < 0 ? i : start;
+      }
+      if (start >= 0 && (raw === '}' || raw === ']')) {
+        try { records.push(JSON.parse(lines.slice(start, i + 1).join('\n'))); } catch {}
+        start = -1;
+      }
     }
+  }
+  for (const obj of records) {
     if (!obj || typeof obj !== 'object') continue;
-    if ((typeof obj.num_turns === 'number' && obj.num_turns > 0) ||
+    if ((Number(obj.num_turns) > 0) ||
         (Array.isArray(obj.denied_actions) && obj.denied_actions.length > 0) ||
         (typeof obj.conversation_id === 'string' && obj.conversation_id.length > 0)) {
       spentTurn = true;
@@ -147,6 +160,7 @@ export function parseAntigravityUsageStdout(stdout) {
           notes.push(`${groupName}: ${String(group.description).trim()}`);
         }
         for (const b of enabled) {
+          if (b.remaining_fraction == null || b.remaining_fraction === '') continue;
           const frac = Number(b.remaining_fraction);
           if (!Number.isFinite(frac)) continue;
           const used = Math.max(0, Math.min(100, Math.round((1 - frac) * 100)));
@@ -169,13 +183,15 @@ export function parseAntigravityUsageStdout(stdout) {
           });
         }
       }
-      return { ok: true, buckets: slots, note: notes.join(' ') || '', error: '', spentTurn };
+      result = { ok: true, buckets: slots, note: notes.join(' '), error: '' };
+      continue;
     }
     // 向后兼容旧版扁平数组或 quotas/limits/buckets 字段
     const flat = Array.isArray(obj) ? obj : Array.isArray(obj.quotas) ? obj.quotas : Array.isArray(obj.limits) ? obj.limits : Array.isArray(obj.buckets) ? obj.buckets : null;
     if (flat) {
       const slots = [];
       for (const item of flat) {
+        if (!item || typeof item !== 'object' || item.disabled === true) continue;
         const remaining = Number(item.remainingPercent ?? item.remaining_percent ?? item.leftPercent);
         const usedRaw = Number(item.usedPercent ?? item.used_percent);
         const used = Number.isFinite(usedRaw) ? Math.max(0, Math.min(100, Math.round(usedRaw)))
@@ -195,10 +211,10 @@ export function parseAntigravityUsageStdout(stdout) {
           resets,
         });
       }
-      return { ok: true, buckets: slots, note: '', error: '', spentTurn };
+      result = { ok: true, buckets: slots, note: '', error: '' };
     }
   }
-  return { ok: false, buckets: [], note: '', error: errorMsg, spentTurn };
+  return result ? { ...result, spentTurn } : { ok: false, buckets: [], note: '', error: errorMsg, spentTurn };
 }
 
 /**
@@ -207,7 +223,7 @@ export function parseAntigravityUsageStdout(stdout) {
  * - v1.5.22+ 使用官方 `agy usage --output-format json`，v1.1.11..1.5.21 回退 `agy -p /usage --output-format json --print-timeout 20s`
  * - 注入 `AGY_CLI_DISABLE_AUTO_UPDATE=true` 防止弹窗抢焦点，并做模型轮次熔断
  */
-export async function readAntigravityUsageDetail({ cwd = ROOT, bin: customBin = '' } = {}) {
+export async function readAntigravityUsageDetail({ cwd = ROOT, bin: customBin = '', run = execFileAsync } = {}) {
   const bin = customBin || findAgyBinary();
   if (!bin) {
     return { status: 'unavailable', source: 'Antigravity CLI', buckets: [], error: '', note: '未检测到 agy CLI' };
@@ -219,13 +235,13 @@ export async function readAntigravityUsageDetail({ cwd = ROOT, bin: customBin = 
   const isCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
   let version = '';
   try {
-    const verRes = await execFileAsync(bin, ['--version'], {
+    const verRes = await run(bin, ['--version'], {
       cwd, env, encoding: 'utf8', windowsHide: true, shell: isCmd, timeout: 5000, maxBuffer: 64 * 1024,
     });
-    const m = String(verRes.stdout || verRes.stderr || '').match(/(\d+\.\d+\.\d+)/);
+    const m = [verRes.stdout, verRes.stderr].join('\n').match(/^(?:(?:agy|antigravity(?:[- ]cli)?)\s+)?(?:version[: ]+)?v?(\d+\.\d+\.\d+)(?=\s|$)/im);
     version = m ? m[1] : '';
   } catch (e) {
-    return { status: 'error', source: 'Antigravity CLI', buckets: [], error: `无法读取 agy 版本：${String(e.message || '').slice(0, 180)}`, note: '' };
+    return { status: 'error', source: 'Antigravity CLI', buckets: [], error: '无法读取 agy 版本，请检查 CLI 安装和运行权限', note: '' };
   }
   if (!version || compareSemver(version, '1.1.11') < 0) {
     agyUnsupportedRuntimes.add(bin);
@@ -237,11 +253,11 @@ export async function readAntigravityUsageDetail({ cwd = ROOT, bin: customBin = 
     : ['-p', '/usage', '--output-format', 'json', '--print-timeout', '20s', ...agyFlags];
 
   try {
-    const { stdout, stderr } = await execFileAsync(bin, args, {
+    const { stdout, stderr } = await run(bin, args, {
       cwd, env, encoding: 'utf8', windowsHide: true, shell: isCmd, timeout: 22000, maxBuffer: 512 * 1024,
     });
     const parsed = parseAntigravityUsageStdout(stdout);
-    if (parsed.spentTurn) {
+    if (parsed.spentTurn || parseAntigravityUsageStdout(stderr).spentTurn) {
       agyUnsupportedRuntimes.add(bin);
       return { status: 'unsupported', source: 'Antigravity CLI', buckets: [], error: '', note: '检测到旧版 CLI 将额度查询视为了对话轮次，已自动熔断保护额度' };
     }
@@ -254,10 +270,14 @@ export async function readAntigravityUsageDetail({ cwd = ROOT, bin: customBin = 
       status: needLogin ? 'login' : 'error',
       source: `Antigravity CLI v${version}`,
       buckets: [],
-      error: needLogin ? '请先在设置中登录 Antigravity CLI' : (diag ? diag.slice(0, 220) : '未返回有效额度数据'),
+      error: needLogin ? '请先在设置中登录 Antigravity CLI' : '未返回有效额度数据',
       note: '',
     };
   } catch (e) {
+    if (parseAntigravityUsageStdout(e.stdout).spentTurn || parseAntigravityUsageStdout(e.stderr).spentTurn) {
+      agyUnsupportedRuntimes.add(bin);
+      return { status: 'unsupported', source: 'Antigravity CLI', buckets: [], error: '', note: '查询消耗了对话轮次，已暂停后续查询' };
+    }
     const combined = `${e.stderr || ''}\n${e.stdout || ''}\n${e.message || ''}`;
     if (/antigravity-cli.*Cannot create a file|mkdir.*antigravity-cli/i.test(combined)) {
       return {
@@ -273,7 +293,7 @@ export async function readAntigravityUsageDetail({ cwd = ROOT, bin: customBin = 
       status: needLogin ? 'login' : 'error',
       source: `Antigravity CLI v${version}`,
       buckets: [],
-      error: needLogin ? '请先登录 Antigravity CLI 后查看额度' : String(e.stderr || e.message || '读取失败').trim().slice(0, 220),
+      error: needLogin ? '请先登录 Antigravity CLI 后查看额度' : '额度查询失败，请检查本地 CLI 状态',
       note: '',
     };
   }

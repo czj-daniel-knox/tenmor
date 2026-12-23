@@ -34,7 +34,7 @@ function resetCountdown(ts) {
 function fmtCosts(costs, kind = 'api') {
  const entries=Object.entries(costs||{}).filter(([,v])=>v>0);
  if(!entries.length) return kind&&kind!=='api'?'<span class="ledger-muted">订阅制</span>':'<span class="ledger-muted">未配置单价</span>';
- return h(entries.map(([c,v])=>`${c==='CNY'?'¥':c==='USD'?'$':c+' '}${v.toFixed(v<0.01?4:2)}`).join(' + '));
+ return h(entries.map(([c,v])=>`${c==='CNY'?'¥':c==='USD'?'$':c+' '}${v.toFixed(v<0.0001?8:v<0.01?4:2)}`).join(' + '));
 }
 export function usage(s) {
  const tab=s.usageTab||'quotas';
@@ -205,9 +205,9 @@ export function connForm(c,kind) {
  <label>服务地址<input id="connection-url" type="url" placeholder="https://example.com/v1" value="${h(c?.url||(kind==='local'?'http://127.0.0.1:11434/v1':''))}" ${editing?'readonly':''}></label>
  <label>API 密钥<input id="connection-key" type="password" autocomplete="new-password" placeholder="${c?.hasKey?'••••••••  留空保留原密钥':'本地服务可留空'}"></label>
  <div class="pricing-grid">
-   <label>输入单价 / 百万 Token<input id="connection-price-in" type="number" step="0.01" min="0" placeholder="可选，如 2.0" value="${c?.pricing?.inputPer1M??''}"></label>
-   <label>输出单价 / 百万 Token<input id="connection-price-out" type="number" step="0.01" min="0" placeholder="可选，如 8.0" value="${c?.pricing?.outputPer1M??''}"></label>
-   <label>缓存单价 / 百万 Token<input id="connection-price-cache" type="number" step="0.01" min="0" placeholder="可选，默认同输入" value="${c?.pricing?.cachePer1M??''}"></label>
+   <label>输入单价 / 百万 Token<input id="connection-price-in" type="number" step="0.01" min="0" placeholder="可选，如 2.0" value="${h(c?.pricing?.inputPer1M??'')}"></label>
+   <label>输出单价 / 百万 Token<input id="connection-price-out" type="number" step="0.01" min="0" placeholder="可选，如 8.0" value="${h(c?.pricing?.outputPer1M??'')}"></label>
+   <label>缓存单价 / 百万 Token<input id="connection-price-cache" type="number" step="0.01" min="0" placeholder="可选，默认同输入" value="${h(c?.pricing?.cachePer1M??'')}"></label>
    <label>计价币种<select id="connection-price-cur" class="review-select"><option value="CNY" ${(c?.pricing?.currency||'CNY')==='CNY'?'selected':''}>CNY (¥)</option><option value="USD" ${c?.pricing?.currency==='USD'?'selected':''}>USD ($)</option></select></label>
  </div>
  <p class="hint">密钥保存在 Windows 凭据管理器。填写单价后将在「用量与额度 → API 与 Token 消耗」自动汇总费用。</p>`:

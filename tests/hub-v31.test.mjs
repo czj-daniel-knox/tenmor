@@ -259,3 +259,320 @@ test('HUB-05: 产物托管快照回滚、多模态批注锚点、素材清单、
   assert.equal(page2.events.length, 25);
   assert.notEqual(page1.events[0].id, page2.events.at(-1).id);
 });
+
+test('HUB-06: 额度支持多行数组、异常桶和后置轮次熔断', () => {
+  const out = JSON.stringify([null, { disabled: true, usedPercent: 1 }, { remainingPercent: 60 }], null, 2);
+  assert.deepEqual(parseAntigravityUsageStdout(out).buckets.map(x => x.used), [40]);
+  assert.equal(parseAntigravityUsageStdout('{"limits":[]}\n{"num_turns":1}').spentTurn, true);
+  assert.equal(parseAntigravityUsageStdout('{"limits":[null]}').buckets.length, 0);
+});
+
+test('HUB-07: 侧问强制只读，显式移除摘录后不再注入，禁止 MCP 打开器', async t => {
+  const calls = [];
+  const { svc } = await bootService(t, async ctx => { calls.push(ctx); return { text: '好' }; });
+  const room = await svc.invoke('create', { workspace: mkDir('hub-side-') });
+  const id = room.thread_id;
+  const ask = (kind, selection) => svc.invoke('side.ask', { id, member_id: room.participants.find(p => p.kind === kind).id, text: '提问', selection });
+  await assert.rejects(ask('antigravity'), { status: 403 });
+  await ask('codex', { excerpt: '已删除摘录' });
+  await ask('codex', null);
+  assert.doesNotMatch(calls.at(-1).text, /已删除摘录/);
+  await assert.rejects(svc.invoke('tools.open', { id }, 'mcp'), { status: 403 });
+});
+
+test('HUB-08: 初始化失败释放写锁，旧请求回调不能重新挂起已结束的任务', async t => {
+  let last;
+  const { svc } = await bootService(t, async ctx => { last = ctx; return { text: '完成' }; });
+  const { thread_id: id } = await svc.invoke('create', { workspace: mkDir('hub-init-') });
+  const s = svc.scheduler;
+  const stub = t.mock.method(s.store, 'getContext', () => { throw new Error('模拟读取失败'); });
+  await assert.rejects(s.send(id, { text: '启动' }), /模拟读取失败/);
+  stub.mock.restore();
+  assert.equal(s.resourceLocks.snapshot().length, 0);
+  const ack = await s.send(id, { text: '再次启动' });
+  await s.settle(id);
+  assert.equal(await last.ask({ type: 'permission', title: '迟到' }), false);
+  assert.equal(s.getRun(id, ack.run_id).status, 'completed');
+});
+
+test('HUB-09: 无依据不能通过，独立终审异常、合并终审命令失败均阻止签收误报', () => {
+  const task = { id: 'work', phase: 'work', status: 'completed' };
+  const evidence = (...tasks) => buildEvidence({ status: 'completed', tasks });
+  assert.equal(evidence(task).verified, false);
+  const metric = { commandsRun: 1, commandsFailed: 0 };
+  const failed = evidence({ ...task, metrics: metric }, { phase: 'verify', status: 'failed' });
+  assert.equal(failed.verification_state, 'failed');
+  assert.equal(evidence({ ...task, integratedReview: true, metrics: { ...metric, commandsFailed: 1 } }).review_state, 'failed');
+  assert.equal(evidence({ ...task, phase: 'verify', metrics: metric }).verify_commands_run, 1);
+});
+
+test('HUB-10: 媒体后缀、空文件、HEAD、过期和同名替换', async t => {
+  const { svc } = await bootService(t);
+  const dir = mkDir('hub-range-'), file = path.join(dir, 'clip.mp3');
+  fs.writeFileSync(file, 'abcdefghij');
+  const grant = svc.media.issueGrant(file);
+  const get = (range, method = 'GET') => fetch(svc.url + grant.url, { method, headers: { Range: range } });
+  const tail = await get('bytes=-3');
+  assert.equal(tail.headers.get('content-range'), 'bytes 7-9/10');
+  assert.equal(await tail.text(), 'hij');
+  assert.match(tail.headers.get('content-security-policy'), /sandbox/);
+  assert.equal(tail.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal((await get('bytes=-0')).status, 416);
+  assert.equal((await get('bytes=7-3')).status, 416);
+  assert.equal(await (await get('bytes=-50')).text(), 'abcdefghij');
+  assert.equal((await get('bytes=2-', 'HEAD')).headers.get('content-length'), '8');
+  fs.renameSync(file, file + '.old');
+  fs.writeFileSync(file, '');
+  assert.equal((await get('bytes=0-')).status, 404);
+  const empty = svc.media.issueGrant(file);
+  assert.equal((await fetch(svc.url + empty.url, { headers: { range: 'bytes=0-' } })).status, 416);
+  svc.media.grants.get(empty.grant).expiresAt = 0;
+  assert.equal((await fetch(svc.url + empty.url)).status, 404);
+});
+
+test('HUB-11: 同前缀相邻项目与目录链接不能用于预览、登记、外部打开、快照恢复', async t => {
+  const { svc } = await bootService(t);
+  const root = mkDir('hub-root-'), sibling = root + 'bar';
+  const dir = path.join(root, 'nested'), relative = 'nested/a.md';
+  fs.mkdirSync(dir);
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(dir, 'a.md'), 'original');
+  fs.writeFileSync(path.join(sibling, 'a.md'), 'other');
+  const { thread_id: id } = await svc.invoke('create', { workspace: root });
+  const { artifact: art } = await svc.invoke('artifacts.register', { id, relative });
+  fs.renameSync(dir, dir + '.old');
+  fs.symlinkSync(sibling, dir, process.platform === 'win32' ? 'junction' : 'dir');
+  t.mock.method(svc.localTools, 'openWithLocalApp', () => ({ ok: true }));
+  for (const op of ['artifacts.preview', 'artifacts.register', 'tools.open', 'file.open']) {
+    await assert.rejects(svc.invoke(op, { id, relative }));
+  }
+  await assert.rejects(svc.invoke('artifacts.restore', { id, artifact_id: art.id, version_id: art.current_version_id }));
+  assert.equal(fs.readFileSync(path.join(sibling, 'a.md'), 'utf8'), 'other');
+  assert.equal(svc.localTools.openWithLocalApp.mock.callCount(), 0);
+});
+
+test('HUB-12: 打开器拒绝目录、脚本、解释器和内置 ID 冲突', () => {
+  const root = mkDir('hub-app-'), tools = new LocalToolsStore(root);
+  const add = (executable, id) => tools.saveConfig({ addApp: { name: '应用', executable, id } });
+  assert.throws(() => add(root));
+  for (const name of ['wrapper.cmd', 'python3.exe', 'node.exe', 'pwsh.exe']) {
+    const file = path.join(root, name);
+    fs.writeFileSync(file, '');
+    assert.throws(() => add(file));
+  }
+  const file = path.join(root, 'editor.exe');
+  fs.writeFileSync(file, '');
+  assert.throws(() => add(file, 'system'));
+});
+
+test('HUB-13: 小额费用累积不丢失，同名连接分开汇总，余额只查询指定 HTTPS 服务', async t => {
+  const { probeApiPrepaidBalance, UsageLedger } = await import('../studio/server/usage-ledger.mjs');
+  const ledger = new UsageLedger(mkDir('hub-cost-'));
+  for (const connectionId of ['a', 'b']) {
+    ledger.record({ connectionId, connectionName: '同名', model: 'm', pricing: { inputPer1M: 1 },
+      usage: { inputTokens: 2, outputTokens: 0, totalTokens: 2 } });
+  }
+  const summary = ledger.summarize();
+  assert.equal(summary.totals.all.costs.USD, 0.000004);
+  assert.equal(summary.byModel.length, 2);
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ is_available: true, balance_infos: [{ total_balance: '1.23' }] }));
+  const placeholder = crypto.randomUUID();
+  for (const url of ['https://otherdeepseek.com', 'https://api.deepseek.com.invalid', 'http://api.deepseek.com']) {
+    assert.equal(await probeApiPrepaidBalance({ kind: 'api', url }, placeholder), null);
+  }
+  assert.equal(mock.mock.callCount(), 0);
+  const { svc } = await bootService(t);
+  const conn = svc.registry.get('api-1');
+  t.mock.method(svc.registry, 'list', () => [conn]);
+  t.mock.method(svc.registry.vault, 'get', async () => placeholder);
+  const data = await svc.invoke('usage', { force: true });
+  assert.equal(data.providers[0].balance.entries[0].total, 1.23);
+  assert.equal(mock.mock.callCount(), 1);
+  assert.equal(JSON.stringify(data).includes(placeholder), false);
+});
+
+test('HUB-14: 多目录派单同步、引用升级、预览触发旧签收失效，清单拒绝错配与过期版本', async t => {
+  const root = mkDir('hub-main-'), extra = mkDir('hub-extra-');
+  const file = path.join(extra, 'a.md');
+  fs.writeFileSync(file, 'one');
+  const { svc } = await bootService(t, async () => ({ files: [file], text: '好' }));
+  const { thread_id: id } = await svc.invoke('create', { workspace: root, workspaces: [root, extra] });
+  const params = { id, root: extra, relative: 'a.md' };
+  const { artifact } = await svc.invoke('artifacts.preview', params);
+  assert.equal(artifact.versions[0].storage, 'reference');
+  const { run_id } = await svc.invoke('send', { id, text: '写作' });
+  await svc.scheduler.settle(id);
+  assert.equal(svc.artifacts.get(id, artifact.id).versions[0].storage, 'snapshot');
+  const item = { artifact_id: artifact.id, version_id: artifact.current_version_id, relative: 'a.md' };
+  await assert.rejects(svc.invoke('manifest.save', { id, items: [{ ...item, relative: '../a.md' }] }));
+  await assert.rejects(svc.invoke('manifest.save', { id, items: [{ ...item, version_id: 'missing' }] }));
+  await svc.invoke('manifest.save', { id, items: [item] });
+  await svc.invoke('run.signoff', { id, run_id, status: 'approved' });
+  fs.writeFileSync(file, 'two');
+  await svc.invoke('artifacts.preview', params);
+  assert.equal(svc.scheduler.runs(id)[0].evidence.verification_state, 'stale');
+  await assert.rejects(svc.invoke('manifest.send', { id }), { status: 409 });
+});
+
+test('HUB-15: 剧本标识与空步骤校验，批注保留像素、百分比边界、行侧与页码', async t => {
+  const { svc } = await bootService(t);
+  const { thread_id: id } = await svc.invoke('create', { workspace: mkDir('hub-ann-') });
+  await assert.rejects(svc.invoke('playbooks.save', { name: '样例', steps: [null] }), { status: 400 });
+  const pb = await svc.invoke('playbooks.save', { name: '样例', steps: [{ title: '步骤', instruction: '撰写' }] });
+  assert.match((await svc.invoke('playbooks.render', { id: pb.id })).text, /撰写/);
+  await svc.invoke('playbooks.remove', { id: pb.id });
+  const add = anchor => svc.invoke('review.add', { id, file: 'file..txt', comment: '复核', anchor });
+  assert.equal((await add({ type: 'region', unit: 'px', x: 320, w: 480, h: 100 })).anchor.w, 480);
+  assert.equal((await add({ type: 'region', x: 80, w: 50, h: 100 })).anchor.w, 20);
+  assert.equal((await add({ type: 'text-range', side: 'old' })).side, 'old');
+  assert.equal((await add({ type: 'page-region', page: 3.5 })).anchor.page, 3);
+  await assert.rejects(add({ type: 'time-range', start_sec: 'Infinity' }), { status: 400 });
+});
+
+test('HUB-16: MCP 写入声明和快照恢复与同项目其他会话互斥', async t => {
+  const { svc } = await bootService(t, async () => ({ text: '好' }));
+  const workspace = mkDir('hub-claim-');
+  fs.writeFileSync(path.join(workspace, 'a.md'), '内容');
+  const a = await svc.invoke('create', { workspace }), b = await svc.invoke('create', { workspace });
+  const id = b.thread_id;
+  const { artifact } = await svc.invoke('artifacts.register', { id, relative: 'a.md' });
+  const claim = await svc.invoke('mcp.claim', { id: a.thread_id }, 'mcp');
+  await assert.rejects(svc.invoke('send', { id, text: '写入' }), { status: 409 });
+  await assert.rejects(svc.invoke('artifacts.restore', { id, artifact_id: artifact.id, version_id: artifact.current_version_id }), { status: 409 });
+  await svc.invoke('mcp.release', { id: a.thread_id, claim_id: claim.claim_id }, 'mcp');
+  assert.equal(svc.scheduler.resourceLocks.snapshot().length, 0);
+});
+
+test('HUB-17: 同会话写锁不可重入，错误或空回执不能释放锁，到期后其他会话可接手', async t => {
+  const { svc } = await bootService(t, async () => ({ text: '完成' }));
+  const workspace = mkDir('hub-lease-');
+  const a = await svc.invoke('create', { workspace }), b = await svc.invoke('create', { workspace });
+  const id = a.thread_id;
+  svc.scheduler.claimExternal(id);
+  await assert.rejects(svc.invoke('send', { id, text: '同一会话' }), { status: 409 });
+  for (const claim_id of ['', 'old']) {
+    await svc.invoke('mcp.release', { id, claim_id }, 'mcp');
+    assert.equal(svc.scheduler.busy(id), true);
+  }
+  svc.scheduler.externalClaims.get(id).expiresAt = 0;
+  await svc.invoke('send', { id: b.thread_id, text: '接手' });
+  await svc.scheduler.settle(b.thread_id);
+  assert.equal(svc.scheduler.resourceLocks.snapshot().length, 0);
+});
+
+test('HUB-18: 只签收真实当前版本，恢复触发失效，无关产物不误伤，删除后不可盲签', async t => {
+  const { svc } = await bootService(t, async () => ({ text: '完成', files: ['a.md'] }));
+  const workspace = mkDir('hub-version-'), file = path.join(workspace, 'a.md');
+  fs.writeFileSync(file, 'A');
+  const { thread_id: id } = await svc.invoke('create', { workspace });
+  const { run_id } = await svc.invoke('send', { id, text: '交付' });
+  await svc.scheduler.settle(id);
+  const art = svc.artifacts.list(id)[0];
+  const sign = version_ids => svc.invoke('run.signoff', { id, run_id, version_ids });
+  await assert.rejects(sign(['missing']), { status: 409 });
+  const approved = await sign();
+  assert.deepEqual(approved.evidence.human_signoff.version_ids, [art.current_version_id]);
+  for (const v of ['X', 'Y']) {
+    fs.writeFileSync(path.join(workspace, 'b.md'), v);
+    await svc.invoke('artifacts.register', { id, relative: 'b.md' });
+  }
+  assert.equal(svc.scheduler.runs(id)[0].evidence.verified, true);
+  fs.writeFileSync(file, 'B');
+  await assert.rejects(sign(), { status: 409 });
+  await svc.invoke('artifacts.register', { id, relative: 'a.md' });
+  await assert.rejects(sign([art.current_version_id]), { status: 409 });
+  await sign();
+  await svc.invoke('artifacts.restore', { id, artifact_id: art.id, version_id: art.current_version_id });
+  assert.equal(svc.scheduler.runs(id)[0].evidence.verification_state, 'stale');
+  await sign();
+  fs.renameSync(file, file + '.moved');
+  await svc.invoke('artifacts.refresh', { id });
+  assert.equal(svc.scheduler.runs(id)[0].evidence.verification_state, 'stale');
+  await assert.rejects(sign(), { status: 409 });
+});
+
+test('HUB-19: 小页游标不重复，二进制表格不按文本渲染，登记上限保留最新产物', async t => {
+  const { svc } = await bootService(t, async ctx => {
+    for (let i = 0; i < 5; i++) ctx.event({ kind: 'info', title: String(i) });
+    return { text: '好' };
+  });
+  const workspace = mkDir('hub-page-');
+  const { thread_id: id } = await svc.invoke('create', { workspace });
+  await svc.invoke('send', { id, text: '测试' });
+  await svc.scheduler.settle(id);
+  const task_id = svc.scheduler.runs(id)[0].tasks[0].id;
+  const page = before => svc.invoke('detail', { id, task_id, limit: 2, before });
+  const p1 = await page(), p2 = await page(p1.events_next_before);
+  assert.equal(p1.events.length, 2);
+  assert.equal(p2.events.length, 2);
+  assert.equal(new Set([...p1.events, ...p2.events].map(e => e.id)).size, 4);
+  fs.writeFileSync(path.join(workspace, 'table.xlsx'), Buffer.from([0, 1, 2]));
+  assert.equal((await svc.invoke('artifacts.preview', { id, relative: 'table.xlsx' })).mode, 'external');
+  const rows = Array.from({ length: 201 }, (_, i) => ({ id: i }));
+  svc.artifacts.saveAll(id, rows);
+  assert.equal(svc.artifacts.list(id)[0].id, 0);
+  assert.equal(svc.artifacts.list(id).length, 200);
+});
+
+test('HUB-20: 侧问并发互斥，清空后迟到结果不能复活历史', async t => {
+  const pending = Promise.withResolvers();
+  const { svc } = await bootService(t, () => pending.promise);
+  const room = await svc.invoke('create', { workspace: mkDir('hub-side-clear-') });
+  const id = room.thread_id;
+  const ask = () => svc.invoke('side.ask', { id, member_id: room.participants.find(p => p.kind === 'codex').id, text: '问题' });
+  const first = ask();
+  const second = ask();
+  await svc.invoke('side.clear', { id });
+  pending.resolve({ text: '旧答复' });
+  const results = await Promise.allSettled([first, second]);
+  assert.equal(results[1].reason?.status, 409);
+  assert.deepEqual((await svc.invoke('side.list', { id })).items, []);
+});
+
+test('HUB-21: 断开下载关闭流句柄，SVG 保持无脚本沙盒，HTML 拒发凭证', { timeout: 10000 }, async t => {
+  const { svc } = await bootService(t);
+  const root = mkDir('hub-stream-');
+  const clip = path.join(root, 'clip.mp4');
+  fs.writeFileSync(clip, '');
+  fs.truncateSync(clip, 16 * 1024 * 1024);
+  const nativeStream = fs.createReadStream;
+  const closed = Promise.withResolvers();
+  t.mock.method(fs, 'createReadStream', (file, opts) => {
+    const stream = nativeStream(file, opts);
+    if (path.basename(file) === 'clip.mp4') stream.once('close', () => closed.resolve(stream.closed));
+    return stream;
+  });
+  const res = await fetch(svc.url + svc.media.issueGrant(clip).url);
+  await res.body.cancel();
+  assert.equal(await closed.promise, true);
+  const svg = path.join(root, 'drawing.svg'), html = path.join(root, 'index.html');
+  fs.writeFileSync(svg, '<svg/>');
+  fs.writeFileSync(html, '<p>文本</p>');
+  const response = await fetch(svc.url + svc.media.issueGrant(svg).url);
+  assert.equal(response.headers.get('content-type'), 'image/svg+xml');
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+  await response.text();
+  assert.throws(() => svc.media.issueGrant(html), { status: 415 });
+});
+
+test('HUB-22: agy 版本探测先于额度查询，异常退出仍触发后续熔断', async () => {
+  const { readAntigravityUsageDetail } = await import('../adapters/local.mjs');
+  const calls = [];
+  let version = 'agy 1.1.10';
+  const run = async (bin, args) => {
+    calls.push(args);
+    if (args[0] === '--version') return { stdout: version };
+    throw Object.assign(new Error('模拟失败'), { stdout: '{"num_turns":1}' });
+  };
+  const probe = bin => readAntigravityUsageDetail({ bin, run });
+  assert.equal((await probe('test-old')).status, 'unsupported');
+  assert.deepEqual(calls, [['--version']]);
+  version = 'agy version 1.5.22';
+  assert.equal((await probe('test-new')).status, 'unsupported');
+  assert.equal(calls.at(-1)[0], 'usage');
+  await probe('test-new');
+  assert.equal(calls.length, 3);
+  version = '1.1.11';
+  await probe('test-legacy');
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['-p', '/usage']);
+});

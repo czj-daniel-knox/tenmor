@@ -10,11 +10,29 @@ const BLOCKED_PREVIEW_EXT=/\.(?:exe|com|msi|lnk|url|scr|hta|reg|pif|cpl|dll|sys|
 const IMAGE_MIMES={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.svg':'image/svg+xml'};
 const LANG_MAP={'.js':'javascript','.mjs':'javascript','.cjs':'javascript','.ts':'typescript','.tsx':'typescript','.jsx':'javascript','.py':'python','.json':'json','.md':'markdown','.css':'css','.html':'html','.xml':'xml','.sql':'sql','.cs':'csharp','.ps1':'powershell','.sh':'bash','.yml':'yaml','.yaml':'yaml','.toml':'toml','.diff':'diff'};
 
+export function projectPath(root,relative,{createParents=false}={}) {
+  check(root && relative && typeof relative==='string' && !path.isAbsolute(relative)&&!relative.includes(':')&&!relative.includes('\0'),'无效的项目路径');
+  const parts=relative.split(/[\\/]/).filter(v=>v&&v!=='.');
+  check(parts.length && !parts.some(p=>p==='..'||p.toLowerCase()==='.git'||(process.platform==='win32'&&/[. ]$/.test(p))),'无效的项目路径');
+  const base=fs.realpathSync.native(root);
+  let abs=base;
+  // 在创建下一级目录前先校验已存在的父目录，避免跟随 Junction 写出项目。
+  for(const [i,part] of parts.entries()) {
+    const next=path.join(abs,part);
+    if(createParents&&!fs.lstatSync(next,{throwIfNoEntry:false})) {
+      if(i===parts.length-1)return next;
+      fs.mkdirSync(next);
+    }
+    abs=fs.realpathSync.native(next);
+    const rel=path.relative(base,abs);
+    check(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel)&&!rel.split(path.sep).some(p=>p.toLowerCase()==='.git'),'文件位于项目之外',403);
+  }
+  return abs;
+}
+
 function resolveInside(root,relative) {
-  check(root && relative && typeof relative==='string' && !path.isAbsolute(relative)&&!relative.includes(':')&&!relative.split(/[\\/]/).includes('..'),'无效的项目路径');
-  const baseRoot=fs.realpathSync(root),abs=fs.realpathSync(path.join(baseRoot,relative));
-  const rel=path.relative(baseRoot,abs);
-  check(!rel.startsWith('..')&&!path.isAbsolute(rel)&&!rel.split(path.sep).includes('.git')&&fs.statSync(abs).isFile(),'文件位于项目之外');
+  const abs=projectPath(root,relative);
+  check(fs.statSync(abs).isFile(),'目标不是文件');
   return abs;
 }
 
@@ -231,7 +249,7 @@ try {
   const paths=result.stdout.replace(/^\uFEFF/,'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   return {paths};
 }
-function launch(file,args) {
+export function launch(file,args) {
   return new Promise((resolve,reject)=>{
     const p=spawn(file,args,{windowsHide:true,detached:true,stdio:'ignore',shell:false});
     p.once('error',reject);p.once('spawn',()=>{p.unref();resolve({ok:true});});

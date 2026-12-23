@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { projectFile, projectPath } from './desktop.mjs';
 import { createHash } from 'node:crypto';
 import { check, read, write, uid, now, validId } from '../../shared/io.mjs';
 
+const pathKey = p => process.platform === 'win32' ? p.toLowerCase() : p;
 const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024; // 超过 8MB 的大媒体走引用模式，避免反复复制
 
 const EXT_INFO = {
@@ -98,6 +100,7 @@ function quickDigest(absPath, stat) {
 export class ArtifactStore {
   constructor(dataDir) {
     this.dataDir = dataDir;
+    this.onChange = null;
   }
 
   file(threadId) {
@@ -121,7 +124,7 @@ export class ArtifactStore {
   }
 
   saveAll(threadId, items) {
-    write(this.file(threadId), items.slice(-200));
+    write(this.file(threadId), items.slice(0, 200));
     return items;
   }
 
@@ -138,40 +141,45 @@ export class ArtifactStore {
     forceSnapshot = false,
   } = {}) {
     validId(threadId);
-    const rel = String(relativePath || '').replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!rel || path.isAbsolute(rel) || rel.split('/').includes('..')) return null;
     const baseRoot = path.resolve(rootDir);
-    const abs = path.resolve(baseRoot, rel);
-    if (!abs.toLowerCase().startsWith(baseRoot.toLowerCase())) return null;
-    let stat;
+    let abs, stat;
     try {
+      abs = projectFile(baseRoot, relativePath);
       stat = fs.statSync(abs);
       if (!stat.isFile()) return null;
     } catch {
       return null;
     }
 
+    const realRoot = fs.realpathSync.native(baseRoot);
+    const rel = path.relative(realRoot, abs).replace(/\\/g, '/');
     const { kind, mime } = classifyFile(abs);
     const hash = quickDigest(abs, stat);
     const items = this.list(threadId);
-    let art = items.find((a) => a.relative.toLowerCase() === rel.toLowerCase() && path.resolve(a.root || baseRoot).toLowerCase() === baseRoot.toLowerCase());
+    let art = items.find(a => pathKey(a.relative) === pathKey(rel) && pathKey(path.resolve(a.root)) === pathKey(baseRoot));
+    if (art?.real_root && pathKey(art.real_root) !== pathKey(realRoot)) return null;
 
     const canSnapshot = stat.size <= SNAPSHOT_MAX_BYTES && (forceSnapshot || ['agent', 'external-edit', 'user'].includes(source));
     let storage = externalRef ? 'external' : (canSnapshot ? 'snapshot' : 'reference');
     let snapshotPath = '';
     if (storage === 'snapshot') {
       const dir = this.snapshotDir(threadId);
-      fs.mkdirSync(dir, { recursive: true });
-      snapshotPath = path.join(dir, hash + path.extname(abs).toLowerCase());
-      if (!fs.existsSync(snapshotPath)) {
-        fs.copyFileSync(abs, snapshotPath);
-      }
+      const name = hash + path.extname(abs).toLowerCase();
+      snapshotPath = projectPath(this.dataDir, path.relative(this.dataDir, path.join(dir, name)), { createParents: true });
+      if (!fs.existsSync(snapshotPath)) fs.copyFileSync(abs, snapshotPath, fs.constants.COPYFILE_EXCL);
     }
 
     if (art) {
       const latest = art.versions.at(-1);
       if (latest && latest.hash === hash && latest.bytes === stat.size) {
-        art.stale_external = false;
+        // 预览登记的引用在用户明确登记时升级为可恢复快照，保留版本 ID。
+        const upgrade = snapshotPath && latest.storage === 'reference';
+        if (upgrade || art.stale_external || latest.mtime_ms !== Math.round(stat.mtimeMs)) {
+          if (upgrade) Object.assign(latest, { storage, snapshot_path: snapshotPath, recoverable: true });
+          latest.mtime_ms = Math.round(stat.mtimeMs);
+          art.stale_external = false;
+          this.saveAll(threadId, items);
+        }
         return { artifact: art, changed: false };
       }
       // 旧版如果是纯引用模式，在原件变更后明确标记为不可恢复，绝不制造虚假可回滚历史
@@ -203,6 +211,7 @@ export class ArtifactStore {
       art.stale_external = false;
       art.updated_at = ver.created_at;
       this.saveAll(threadId, items);
+      this.onChange?.(threadId, art);
       return { artifact: art, version: ver, changed: true };
     }
 
@@ -229,6 +238,7 @@ export class ArtifactStore {
       name: path.basename(abs),
       relative: rel,
       root: baseRoot,
+      real_root: realRoot,
       kind,
       mime,
       current_version_id: ver.version_id,
@@ -245,10 +255,16 @@ export class ArtifactStore {
 
   syncTouchedFiles(threadId, rootDir, files = [], meta = {}) {
     const updated = [];
+    const roots = Array.isArray(rootDir) ? rootDir : [rootDir];
     for (const f of files.slice(0, 40)) {
-      const rel = path.isAbsolute(f) ? path.relative(rootDir, f) : f;
-      const res = this.registerFile(threadId, rootDir, rel, meta);
-      if (res?.changed) updated.push(res.artifact);
+      if (!f || typeof f !== 'string') continue;
+      for (const root of roots) {
+        const rel = path.isAbsolute(f) ? path.relative(root, f) : f;
+        const res = this.registerFile(threadId, root, rel, meta);
+        if (!res) continue;
+        updated.push(res.artifact);
+        break;
+      }
     }
     return updated;
   }
@@ -259,21 +275,21 @@ export class ArtifactStore {
   refreshExternalChanges(threadId) {
     const items = this.list(threadId);
     const changed = [];
+    const pending = new Set();
     for (const art of items) {
-      const abs = path.resolve(art.root, art.relative);
       let stat;
       try {
-        stat = fs.statSync(abs);
-        if (!stat.isFile()) continue;
+        stat = fs.statSync(projectFile(art.root, art.relative));
       } catch {
+        if (!art.stale_external) pending.add(art.id);
         continue;
       }
       const latest = art.versions.at(-1);
       if (!latest) continue;
-      if (latest.bytes === stat.size && Math.abs(latest.mtime_ms - Math.round(stat.mtimeMs)) < 50) continue;
+      if (latest.bytes === stat.size && latest.mtime_ms === Math.round(stat.mtimeMs) && !art.stale_external) continue;
       // 避免正在被 Word/剪映连续写入的半截文件：修改时间距今不足 400ms 暂标记待稳定
-      if (Date.now() - stat.mtimeMs < 400) {
-        art.stale_external = true;
+      if (Date.now() - stat.mtimeMs < 400 && stat.mtimeMs <= Date.now()) {
+        if (!art.stale_external) pending.add(art.id);
         continue;
       }
       const res = this.registerFile(threadId, art.root, art.relative, {
@@ -282,8 +298,16 @@ export class ArtifactStore {
       });
       if (res?.changed) changed.push(res.artifact);
     }
-    if (changed.length) this.saveAll(threadId, this.list(threadId));
-    return { items: this.list(threadId), changed };
+    const current = this.list(threadId);
+    if (pending.size) {
+      for (const art of current) {
+        if (!pending.has(art.id)) continue;
+        art.stale_external = true;
+        this.onChange?.(threadId, art);
+      }
+      this.saveAll(threadId, current);
+    }
+    return { items: current, changed };
   }
 
   /**
@@ -293,9 +317,19 @@ export class ArtifactStore {
     const art = check(this.get(threadId, artifactId), '产物不存在', 404);
     const ver = check(art.versions.find((v) => v.version_id === versionId), '版本不存在', 404);
     check(ver.recoverable && ver.snapshot_path && fs.existsSync(ver.snapshot_path), '该历史版本仅保留文件引用，无法自动恢复内容', 409);
-    const abs = path.resolve(art.root, art.relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.copyFileSync(ver.snapshot_path, abs);
+    check(ver.storage === 'snapshot' && (!art.real_root || pathKey(fs.realpathSync.native(art.root)) === pathKey(art.real_root)), '原工作区已变更', 409);
+    const dir = this.snapshotDir(threadId);
+    const expected = path.join(dir, ver.hash + path.extname(art.relative).toLowerCase());
+    check(pathKey(expected) === pathKey(ver.snapshot_path), '快照路径无效', 409);
+    const snapshot = projectFile(this.dataDir, path.relative(this.dataDir, expected));
+    const stat = fs.statSync(snapshot);
+    check(stat.size === ver.bytes && quickDigest(snapshot, stat) === ver.hash, '快照内容已改变', 409);
+    const abs = projectPath(art.root, art.relative, { createParents: true });
+    // 原子替换，避免沿目标硬链接覆盖其他文件。
+    const temp = path.join(path.dirname(abs), uid('restore'));
+    fs.copyFileSync(snapshot, temp, fs.constants.COPYFILE_EXCL);
+    try { fs.renameSync(temp, abs); }
+    finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
     return this.registerFile(threadId, art.root, art.relative, {
       source: 'user',
       note: `恢复至 v${ver.version_no}`,
@@ -308,7 +342,7 @@ export class ArtifactStore {
    */
   scanWorkspace(threadId, rootDirs = [], { limit = 160 } = {}) {
     const registered = this.list(threadId);
-    const byKey = new Map(registered.map((a) => [`${path.resolve(a.root).toLowerCase()}::${a.relative.toLowerCase()}`, a]));
+    const byKey = new Map(registered.map((a) => [`${pathKey(path.resolve(a.root))}::${pathKey(a.relative)}`, a]));
     const skip = new Set(['.git', 'node_modules', 'dist', 'build', 'bin', 'obj', 'cache', '.next', '.venv', '__pycache__', 'temp', 'logs']);
     const discovered = [];
 
@@ -333,7 +367,7 @@ export class ArtifactStore {
           if (!ent.isFile()) continue;
           const full = path.join(dir, ent.name);
           const rel = path.relative(absRoot, full).replace(/\\/g, '/');
-          const key = `${absRoot.toLowerCase()}::${rel.toLowerCase()}`;
+          const key = `${pathKey(absRoot)}::${pathKey(rel)}`;
           if (byKey.has(key)) continue;
           let stat;
           try {
@@ -366,23 +400,36 @@ export class ArtifactStore {
     };
   }
 
+  // 签收和派单都要在使用时复核磁盘内容，不能只信缓存的版本号。
+  verifyVersion(art, versionId) {
+    const ver = check(art.versions.find(v => v.version_id === versionId), '素材版本不存在', 409);
+    let file;
+    try {
+      file = projectFile(art.root, art.relative);
+      const stat = fs.statSync(file);
+      if (stat.size === ver.bytes && quickDigest(file, stat) === ver.hash) return file;
+    } catch {}
+    check(false, '产物已变化或无法读取，请先刷新并核对版本', 409);
+  }
+
   getManifest(threadId) {
     return read(this.manifestFile(threadId), { items: [], note: '', updated_at: '' });
   }
 
   saveManifest(threadId, { items = [], note = '' } = {}) {
     validId(threadId);
-    const clean = (Array.isArray(items) ? items : []).slice(0, 40).map((it, idx) => ({
-      order: idx + 1,
-      artifact_id: String(it.artifact_id || ''),
-      version_id: String(it.version_id || ''),
-      version_no: Number(it.version_no || 1) || 1,
-      name: String(it.name || '').slice(0, 180),
-      relative: String(it.relative || '').replace(/\\/g, '/').slice(0, 500),
-      root: String(it.root || ''),
-      kind: String(it.kind || 'other'),
-      role: String(it.role || '').slice(0, 120),
-    })).filter((it) => it.relative);
+    check(Array.isArray(items) && items.length <= 40, '素材清单最多包含 40 项');
+    const registered = this.list(threadId);
+    const clean = items.map((it, idx) => {
+      const art = check(registered.find(a => a.id === it?.artifact_id), '清单产物不存在', 409);
+      const ver = check(art.versions.find(v => v.version_id === (it.version_id || art.current_version_id)), '素材版本不存在', 409);
+      check((!it.relative || it.relative === art.relative) && (!it.root || pathKey(it.root) === pathKey(art.root)), '清单路径与登记产物不符', 409);
+      return {
+        order: idx + 1, artifact_id: art.id, version_id: ver.version_id, version_no: ver.version_no,
+        name: art.name, relative: art.relative, root: art.root, kind: art.kind,
+        role: String(it.role || '').slice(0, 120),
+      };
+    });
     const next = { items: clean, note: String(note || '').slice(0, 2000), updated_at: now() };
     write(this.manifestFile(threadId), next);
     return next;
@@ -395,9 +442,14 @@ export class ArtifactStore {
       '请基于以下编排好的素材清单与指定版本继续完成任务：',
       '',
     ];
+    const registered = this.list(threadId);
     for (const item of manifest.items) {
+      const art = check(registered.find(a => a.id === item.artifact_id), '素材已移除', 409);
+      const ver = art.versions.find(v => v.version_id === item.version_id);
+      check(ver && art.relative === item.relative && art.root === item.root, '素材版本或路径已失效', 409);
+      const file = this.verifyVersion(art, ver.version_id);
       const roleTag = item.role ? ` · 用途：${item.role}` : '';
-      lines.push(`${item.order}. [${item.kind}] ${item.relative}（版本 v${item.version_no}${roleTag}）`);
+      lines.push(`${item.order}. [${art.kind}] ${file}（版本 v${ver.version_no}${roleTag}）`);
     }
     const note = String(extraNote || manifest.note || '').trim();
     if (note) {

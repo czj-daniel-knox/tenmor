@@ -20,7 +20,7 @@ const SOURCE_LABEL = {
   workspace: '工作区',
 };
 
-function fmtTime(sec) {
+export function fmtTime(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
@@ -92,12 +92,19 @@ function renderAnnotationAnchorForm(preview, draft) {
   </div>`;
 }
 
+export function previewAnnotations(s, preview) {
+  const root = preview.root === s.thread?.workspace ? '' : preview.root;
+  return (s.room?.annotations || []).filter(a => !a.worktree_id && (a.artifact_id
+    ? a.artifact_id === preview.artifact?.id
+    : a.file === preview.relative && (a.root || '') === (root || '')));
+}
+
 function renderPreviewStage(s, preview) {
   const art = preview.artifact;
   const versions = art?.versions || [];
   const curVer = versions.find((v) => v.version_id === art?.current_version_id) || versions.at(-1);
   const draft = s.wbAnnDraft || {};
-  const anns = (s.room?.annotations || []).filter((a) => a.file === preview.relative || (art && a.artifact_id === art.id));
+  const anns = previewAnnotations(s, preview);
   const openCount = anns.filter((a) => a.status === 'open').length;
 
   let mediaBody = '';
@@ -106,7 +113,7 @@ function renderPreviewStage(s, preview) {
       const box = draft.region && draft.region.w > 0
         ? `<div class="wb-region-box" style="left:${draft.region.x}%;top:${draft.region.y}%;width:${draft.region.w}%;height:${draft.region.h}%"></div>`
         : '';
-      mediaBody = `<div class="wb-image-stage" data-wb-image-stage="1"><img id="wb-img" src="${h(preview.mediaUrl)}" alt="${h(preview.name)}" draggable="false">${box}</div>`;
+      mediaBody = `<div class="wb-image-stage"><div class="wb-image-bounds" data-wb-image-stage="1"><img id="wb-img" src="${h(preview.mediaUrl)}" alt="${h(preview.name)}" draggable="false">${box}</div></div>`;
     } else if (preview.kind === 'audio') {
       mediaBody = `<div class="wb-audio-stage">
         <div class="wb-media-badge">${I('Activity', 18)}<strong>${h(preview.name)}</strong><small>${bytes(preview.bytes)}</small></div>
@@ -156,12 +163,13 @@ function renderPreviewStage(s, preview) {
       ${versions.slice().reverse().slice(0, 6).map((v) => `<span class="wb-ver-pill ${v.version_id === art.current_version_id ? 'cur' : ''}" title="${h((v.note || '') + ' · ' + shortTime(v.created_at) + (v.recoverable ? ' · 可回滚快照' : ' · 仅文件引用'))}">v${v.version_no}${v.storage === 'snapshot' ? '' : '(引)'}${v.version_id !== art.current_version_id && v.recoverable ? `<button type="button" class="wb-restore-btn" ${act('wb-restore', art.id + '|' + v.version_id)} title="恢复此快照">恢复</button>` : ''}</span>`).join('')}
     </div>` : ''}
     ${mediaBody}
+    ${preview.truncated ? '<p class="hint">仅显示文件开头，请用本机应用查看全文。</p>' : ''}
     ${renderAnnotationAnchorForm(preview, draft)}
     ${anns.length ? `<div class="wb-ann-list">
       <div class="split"><b>本产物批注 (${anns.length})</b>${openCount ? B('wb-send-anns', 'ArrowUp', '打包批注派回 Agent', preview.relative, 'primary compact', `派回修改 (${openCount})`, 13) : ''}</div>
       ${anns.map((a) => `<div class="wb-ann-item ${h(a.status)}">
         <div class="wb-ann-meta">
-          <span class="wb-ann-loc">${h(a.anchor?.type === 'time-range' ? `${fmtTime(a.anchor.start_sec)}–${fmtTime(a.anchor.end_sec)}` : a.anchor?.type === 'region' ? `区域 ${a.anchor.x}%,${a.anchor.y}%` : a.anchor?.type === 'page-region' ? `第 ${a.anchor.page} 页` : a.anchor?.type === 'cell-range' ? a.anchor.range : a.anchor?.type === 'whole' ? (a.anchor.label || '整体意见') : `L${a.start_line}${a.end_line > a.start_line ? '-' + a.end_line : ''}`)}</span>
+          <span class="wb-ann-loc">${h(a.anchor?.type === 'time-range' ? `${fmtTime(a.anchor.start_sec)}–${fmtTime(a.anchor.end_sec)}` : a.anchor?.type === 'region' ? `区域 ${a.anchor.x}${a.anchor.unit==='px'?'px':'%'},${a.anchor.y}${a.anchor.unit==='px'?'px':'%'}` : a.anchor?.type === 'page-region' ? `第 ${a.anchor.page} 页` : a.anchor?.type === 'cell-range' ? a.anchor.range : a.anchor?.type === 'whole' ? (a.anchor.label || '整体意见') : `L${a.start_line}${a.end_line > a.start_line ? '-' + a.end_line : ''}`)}</span>
           <span class="wb-ann-st">${h({ open: '待发', sent: '已派', responded: '已回应', resolved: '已解决' }[a.status] || a.status)}</span>
           <span class="grow"></span>
           ${B('ann-resolve', 'Check', '标记解决/重开', a.id, 'tiny', '', 12)}
@@ -181,7 +189,7 @@ function renderManifestView(s, manifest) {
       <span class="wb-man-idx">${idx + 1}</span>
       <div class="grow clip">
         <strong>${h(it.name)}</strong>
-        <small class="clip">${h(it.relative)} · v${it.version_no}</small>
+        <small class="clip">${h(it.root ? it.root + '/' + it.relative : it.relative)} · v${h(it.version_no)}</small>
         <input class="wb-man-role" data-man-role="${idx}" value="${h(it.role || '')}" placeholder="用途说明（如：口播脚本 / 背景配音 / 封面图）">
       </div>
       <div class="wb-man-ops">
@@ -194,7 +202,7 @@ function renderManifestView(s, manifest) {
     <div class="wb-man-send">
       <select id="wb-man-target" class="review-select">
         <option value="">交由主 Agent 统筹编排</option>
-        ${(s.members || []).map((p) => `<option value="${h(p.id)}">${h(p.name)}${p.kind === 'api' ? '（API）' : ''}</option>`).join('')}
+        ${(s.members || []).map((p) => `<option value="${h(p.id)}" ${s.workbench?.target===p.id?'selected':''}>${h(p.name)}${p.kind === 'api' ? '（API）' : ''}</option>`).join('')}
       </select>
       ${B('wb-man-dispatch', 'ArrowUp', '按清单派发任务', '', 'primary compact', '按清单派发', 13)}
     </div>` : empty('Layers', '素材清单还是空的', '在「产物文件」中预览或点击 + 号即可把文件加入编排清单。')}
@@ -235,12 +243,12 @@ export function workbenchPanel(s) {
   const reg = (wb.registered || []).filter(matchFilter);
   const ws = (wb.workspace || []).filter(matchFilter);
   const attached = [...new Map((s.messages || []).flatMap((m) => m.attachments || []).filter((v) => v?.id).map((v) => [v.id, v])).values()];
-  const manifestSet = new Set((wb.manifest?.items || []).map((i) => i.relative));
+  const manifestSet = new Set((wb.manifest?.items || []).map(i => i.artifact_id));
 
   const renderCard = (it, isReg) => {
     const ver = isReg ? (it.versions || []).at(-1) : null;
     const iconName = (KIND_META[it.kind] || KIND_META.other)[1];
-    const inMan = manifestSet.has(it.relative);
+    const inMan = manifestSet.has(it.id);
     const val = encodeURIComponent(JSON.stringify({ relative: it.relative, root: it.root || '' }));
     return `<div class="wb-file-card ${inMan ? 'in-manifest' : ''}">
       <button type="button" class="wb-file-main" ${act('wb-preview', val)} title="${h(it.relative)}">

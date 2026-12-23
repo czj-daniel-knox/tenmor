@@ -7,12 +7,12 @@ import {discoverLocalAgents} from '../../adapters/discovery.mjs';
 import {isManagedWorker} from '../../adapters/mcp-guard.mjs';
 import {formatReviewBatchPrompt} from './review.mjs';
 import {evaluateExecutionGate} from './access-gate.mjs';
-import {probeApiPrepaidBalance} from './usage-ledger.mjs';
+import {probeApiPrepaidBalance,supportsBalance} from './usage-ledger.mjs';
 import {classifyFile} from './artifacts.mjs';
 import {APP_VERSION} from '../../shared/version.mjs';
 import {openCodexDesktopThread,queueCodexFollowup} from '../../plugin/server/runners.mjs';
 import {listCodexSessions,findCodexSessionByIdOrQuery} from '../../plugin/server/codex-watcher.mjs';
-import {pickFolder,pickFiles,attachedFile,openProject,showFolder,showApp,storage,previewReference} from './desktop.mjs';
+import {pickFolder,pickFiles,attachedFile,projectFile,openProject,showFolder,showApp,storage,previewReference} from './desktop.mjs';
 import {directory,sameWorkspacePath} from './conversations.mjs';
 
 const pluginOps=new Set(('bootstrap room draft.save draft.get messages poll usage usage.ledger watch.list watch.add watch.cancel watch.check watch.send codex.open codex.sessions '+
@@ -39,6 +39,7 @@ function showThread(thread) {
 }
 export function operations({store,events,registry,scheduler:s,materials,reviews,worktrees,artifacts,media,localTools,usageLedger,playbooks,watcher}) {
   let cachedUsage=null,usageLoading;
+  const sideJobs=new Map();
   const broadcast=(id,thread)=>{events.publish('thread',id,{thread:showThread(thread)});return showThread(thread);};
   const watches=()=>store.listWatches().map(({rollout_path,...w})=>w);
   function room(id) {
@@ -60,7 +61,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
   return async function invoke(action,b={},client='desktop') {
     if(client==='plugin') check(pluginOps.has(action),'请在独立应用中执行此操作',403);
     if(client==='mcp') check(restricted.has(action),'此操作仅提供给用户界面',403);
-    const id=b.id?validId(b.id):'';
+    const id=b.id&&!action.startsWith('playbooks.')?validId(b.id):'';
     const t=id?store.getThread(id):null;
     const thread=()=>check(t,'请先选择会话',404);
     const projectDirs=()=>{
@@ -191,9 +192,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'retry':return s.retry(id,b.task_id);
       case 'detail':return s.detail(id,b.task_id,{limit:b.limit,before:b.before});
       case 'run.signoff':{
-        const updated=s.signoffRun(thread().thread_id,b.run_id,{status:b.status||'approved',note:b.note||'',versionIds:b.version_ids||[]});
-        events.publish('run',thread().thread_id,{run:updated});
-        return updated;
+        return s.signoffRun(thread().thread_id,b.run_id,{status:b.status||'approved',note:b.note||'',versionIds:b.version_ids||[]});
       }
       case 'answer':return s.answer(id,b.task_id,{...b,id:b.request_id});
       case 'context':{
@@ -245,7 +244,11 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         check(worktrees,'工作树服务未启用',500);
         const wt=check(worktrees.get(b.worktree_id),'工作树不存在',404);
         check(wt.threadId===thread().thread_id,'工作树不属于此会话',403);
-        return worktrees.applyToMain(wt.id,b.revision);
+        check(!s.busy(id),'会话正在执行，暂不能合并工作树',409);
+        check(thread().permission_mode!=='read-only','只读模式禁止合并工作树',403);
+        s.acquireWorkspace({...thread(),permission_mode:'workspace-write'});
+        try {return await worktrees.applyToMain(wt.id,b.revision);}
+        finally {s.resourceLocks.release(id);}
       }
       case 'worktree.remove':{
         check(worktrees,'工作树服务未启用',500);
@@ -260,6 +263,11 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         check(reviews,'审阅服务未启用',500);
         if(b.worktree_id)check(worktrees?.get(b.worktree_id)?.threadId===id,'所选工作树不属于当前会话',403);
         const root=(b.worktree_id||!b.root||sameWorkspacePath(project(),b.root))?'':project(b.root);
+        if(b.artifact_id||b.version_id) {
+          const art=check(artifacts?.get(id,b.artifact_id),'批注产物不存在',404);
+          check(!b.worktree_id&&art.relative===b.file&&sameWorkspacePath(art.root,root||project()),'批注与产物路径不匹配',409);
+          check(!b.version_id||art.versions.some(v=>v.version_id===b.version_id),'批注版本不存在',409);
+        }
         const item=reviews.add(thread().thread_id,{...b,root});
         events.publish('review',id,{annotations:reviews.list(id)});
         return item;
@@ -289,6 +297,9 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         if(ids)check(picked.length===ids.size,'批注来源或状态已变化，请刷新后确认',409);
         check(picked.length,'请先添加至少一条待处理的审阅批注');
         const diffMeta=await getWorkspaceDiffAsync(wt?.worktreePath||root||project(),'',{unassigned:!wt&&!!thread().unassigned});
+        check(!s.busy(tid),'请等待当前任务完成后再派回批注',409);
+        const current=reviews.list(tid);
+        check(picked.every(a=>current.some(c=>c.id===a.id&&c.status==='open'&&a.updated_at===c.updated_at)),'批注已更新，请重新核对',409);
         const artMap=artifacts?new Map(artifacts.list(tid).map(a=>[a.id,a.current_version_id])):null;
         const prompt=formatReviewBatchPrompt(picked,{extraNote:b.note||'',currentHead:diffMeta.head||'',artifactVersions:artMap});
         const targetId=b.target||'';
@@ -310,15 +321,9 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'attach':return materials.put(thread().thread_id,b.relative?attachedFile(project(),b.relative):b.material);
       case 'preview':return materials.get(thread().thread_id,b.attachment);
       case 'file.open':{
-        if(localTools && !b.reveal && !b.allow_external) {
-          const baseRoot=project(b.root);
-          const rel=String(b.relative||'').replace(/\\/g,'/');
-          if(rel&&!path.isAbsolute(rel)&&!rel.split('/').includes('..')) {
-            const abs=path.resolve(baseRoot,rel);
-            if(abs.toLowerCase().startsWith(baseRoot.toLowerCase())&&fs.existsSync(abs)) {
-              return localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:false});
-            }
-          }
+        if(localTools && !b.reveal && !b.allow_external && typeof b.relative==='string' && !path.isAbsolute(b.relative)) {
+          const abs=projectFile(project(b.root),b.relative);
+          return localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:false});
         }
         return openProject(project(b.root),b.relative,b.reveal===true,{allowExternal:b.allow_external===true,extraAllowedDirs:attachmentDirs()});
       }
@@ -334,10 +339,8 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         check(localTools,'本地工具服务未启用',500);
         const baseRoot=project(b.root);
         const rel=String(b.relative||'').replace(/\\/g,'/');
-        check(rel&&!path.isAbsolute(rel)&&!rel.split('/').includes('..'),'无效的项目文件路径');
-        const abs=path.resolve(baseRoot,rel);
-        check(abs.toLowerCase().startsWith(baseRoot.toLowerCase()),'文件路径超出当前项目范围',403);
-        const res=localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:b.reveal===true});
+        const abs=projectFile(baseRoot,rel);
+        const res=await localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:b.reveal===true});
         if(artifacts) {
           try {
             artifacts.registerFile(thread().thread_id,baseRoot,rel,{source:'workspace'});
@@ -351,7 +354,6 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         const tid=thread().thread_id;
         const ref=artifacts.refreshExternalChanges(tid);
         if(ref.changed.length) {
-          for(const art of ref.changed) s.markRunsStaleForArtifact(tid,art.name);
           events.publish('artifacts',tid,{artifacts:ref.items,changed:ref.changed.map(a=>a.id)});
         }
         return artifacts.scanWorkspace(tid,projectDirs());
@@ -369,7 +371,6 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         const tid=thread().thread_id;
         const ref=artifacts.refreshExternalChanges(tid);
         if(ref.changed.length) {
-          for(const art of ref.changed) s.markRunsStaleForArtifact(tid,art.name);
           events.publish('artifacts',tid,{artifacts:ref.items,changed:ref.changed.map(a=>a.id)});
         }
         return ref;
@@ -377,17 +378,21 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'artifacts.restore':{
         check(artifacts,'产物服务未启用',500);
         const tid=thread().thread_id;
-        const res=artifacts.restoreVersion(tid,b.artifact_id,b.version_id);
+        const art=check(artifacts.get(tid,b.artifact_id),'产物不存在',404);
+        project(art.root);
+        check(thread().permission_mode==='workspace-write','当前权限不允许覆盖项目原件',403);
+        check(!s.busy(tid),'项目正在写入，请稍后恢复',409);
+        s.acquireWorkspace(thread());
+        let res;
+        try {res=artifacts.restoreVersion(tid,b.artifact_id,b.version_id);}
+        finally {s.resourceLocks.release(tid);}
         events.publish('artifacts',tid,{artifacts:artifacts.list(tid)});
         return res;
       }
       case 'artifacts.preview':{
         const baseRoot=project(b.root);
         const rel=String(b.relative||'').replace(/\\/g,'/');
-        check(rel&&!path.isAbsolute(rel)&&!rel.split('/').includes('..'),'无效的文件路径');
-        const abs=path.resolve(baseRoot,rel);
-        check(abs.toLowerCase().startsWith(baseRoot.toLowerCase()),'文件路径超出当前项目范围',403);
-        check(fs.existsSync(abs)&&fs.statSync(abs).isFile(),'文件不存在',404);
+        const abs=projectFile(baseRoot,rel);
         const stat=fs.statSync(abs);
         const {kind,mime}=classifyFile(abs);
         const opener=localTools?localTools.resolveOpenerForFile(abs):null;
@@ -395,13 +400,14 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
         if(artifacts) {
           const r=artifacts.registerFile(thread().thread_id,baseRoot,rel,{source:'workspace'});
           registered=r?.artifact||null;
+          if(r?.changed)events.publish('artifacts',id,{artifacts:artifacts.list(id)});
         }
         if(['image','audio','video','pdf'].includes(kind)&&media) {
           const grant=media.issueGrant(abs);
           return {mode:'media',kind,mime,name:path.basename(abs),relative:rel,root:baseRoot,bytes:stat.size,
             mediaUrl:grant.url,expiresInSec:grant.expiresInSec,opener:opener?.app?.name||'系统默认关联程序',openerId:opener?.app?.id||'system',artifact:registered};
         }
-        if(['code','markdown','spreadsheet'].includes(kind)||kind==='document'&&/\.(?:txt|rtf|md|tex)$/i.test(abs)) {
+        if(['code','markdown'].includes(kind)||/\.(csv|tsv)$/i.test(abs)||kind==='document'&&/\.(?:txt|rtf|md|tex)$/i.test(abs)) {
           const maxBytes=b.full===true?600000:180000;
           const truncated=stat.size>maxBytes;
           const fd=fs.openSync(abs,'r');
@@ -429,13 +435,14 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'manifest.send':{
         check(artifacts,'产物服务未启用',500);
         const tid=thread().thread_id;
+        for(const item of artifacts.getManifest(tid).items) project(item.root);
         const prompt=artifacts.formatManifestPrompt(tid,{extraNote:b.note||''});
         const targetId=b.target||'';
         const targetMember=targetId?thread().participants.find(p=>p.id===targetId):null;
         if(targetId) check(targetMember,'所选成员已离开，请重新选择',409);
         return s.send(tid,{
           text:prompt,target:targetId,ignore_mention:true,
-          origin:targetMember?.kind==='api'?'confirm':'user',
+          origin:'confirm',
         });
       }
       case 'playbooks.list':return playbooks?playbooks.list():[];
@@ -467,6 +474,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       }
       case 'side.clear':{
         const tid=thread().thread_id;
+        sideJobs.get(tid)?.abort();
         const emptyState={items:[],selection:null,member_id:''};
         writeSide(tid,emptyState);
         return emptyState;
@@ -474,6 +482,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'side.ask':{
         const cur=thread();
         const tid=cur.thread_id;
+        check(!sideJobs.has(tid),'侧边追问正在执行，请稍后再试',409);
         const questionText=String(b.text||'').trim();
         check(questionText&&questionText.length<=20000,'请输入侧边提问内容');
         const state=b.reset?{items:[],selection:null,member_id:''}:readSide(tid);
@@ -482,7 +491,8 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
           author:String(b.selection.author||'').trim().slice(0,48),
           excerpt:String(b.selection.excerpt).trim().slice(0,2400),
           comment:String(b.selection.comment||'').trim().slice(0,600),
-        }:state.selection;
+        }:Object.hasOwn(b,'selection')?null:state.selection;
+        check(!b.member_id||cur.participants.some(p=>p.id===b.member_id),'侧问成员已变更，请重新选择',409);
         const targetMember=cur.participants.find(p=>p.id===(b.member_id||state.member_id||cur.lead_id))||cur.participants.find(p=>p.id===cur.lead_id)||cur.participants[0];
         check(targetMember,'当前会话没有可用成员');
         const connection=registry.get(targetMember.connection_id);
@@ -500,6 +510,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
           permission:'read-only',phase:'direct',origin:'side',
           hasExcerpt:Boolean(sel?.excerpt),hasSideHistory:recentHistory.length>0,
         });
+        check(gate.allowed,gate.note,403);
         // 统一门禁：侧边追问发往外部 API 且携带原文摘录或前文时，必须与主聊一致经过用户确认
         if(gate.needMaterialConfirm && b.confirm_external!==true) {
           const err=new Error(`向外部 API 服务「${targetMember.name}」发送侧边追问将附带选中原文或前文上下文，请先确认外发内容`);
@@ -552,7 +563,14 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
             history:'',
           }),
         };
-        const res=await s.execute(ctx);
+        let res;
+        sideJobs.set(tid,controller);
+        try {
+          res=await s.execute(ctx);
+          controller.signal.throwIfAborted();
+        } finally {
+          sideJobs.delete(tid);
+        }
         const answerText=String(res?.text||'').trim();
         check(answerText,'成员未返回有效答复');
         if(res?.usage&&usageLedger) {
@@ -622,8 +640,8 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
               tasks.push((async()=>{
                 let balance=null;
                 try {
-                  if(c.hasKey&&registry.vault?.load) {
-                    const key=await registry.vault.load(c.id);
+                  if(c.hasKey&&supportsBalance(c)&&registry.vault?.get) {
+                    const key=await registry.vault.get(c.id);
                     if(key) balance=await probeApiPrepaidBalance(c,key);
                   }
                 } catch {}

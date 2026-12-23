@@ -7,7 +7,11 @@ import zlib from 'node:zlib';
 
 const shotDir = process.env.UX_SHOT_DIR || path.join(process.cwd(), 'temp', 'ux-shots');
 fs.mkdirSync(shotDir, { recursive: true });
-const shot = (page, name) => page.screenshot({ path: path.join(shotDir, `${name}.png`), animations: 'disabled' });
+const screenshots = new Set();
+const shot = async (page, name) => {
+  await page.screenshot({ path: path.join(shotDir, `${name}.png`), animations: 'disabled' });
+  screenshots.add(name);
+};
 
 /** 合成一张合法的彩色 640x360 PNG 架构演示图（零第三方依赖） */
 function makeDemoPng(width = 640, height = 360) {
@@ -119,6 +123,7 @@ fs.writeFileSync(mdAbs, '# 榫合 | Tenmor v3.1 方案初稿\n\n- 接入枢纽\n
 env.artifacts.registerFile(env.id, ws, mdRel, { source: 'agent', memberName: 'Antigravity', note: '方案初稿' });
 // 写入第二版以形成快照版本历史
 fs.writeFileSync(mdAbs, '# 榫合 | Tenmor v3.1 正式方案\n\n## 核心目标\n\n把多 Agent 接入、协作调度与多模态产物审阅汇总到一个中控台。\n\n| 支柱 | 关键能力 | 状态 |\n| --- | --- | --- |\n| 接入枢纽 | ACP / App Server / 桌面插件 / 本地打开器 | 已实现 |\n| 协作调度 | 多目录写锁 / 统一权限门禁 / 协作剧本 | 已实现 |\n| 产物工作台 | 图片框选 / 音视频流 / 版本快照 / 素材清单 | 已实现 |\n');
+fs.appendFileSync(mdAbs, '\n<!-- 回归检查：文档内容不能创建工作台操作 -->\n<button data-a="wb-restore" id="untrusted-action">示例</button>\n');
 env.artifacts.registerFile(env.id, ws, mdRel, { source: 'agent', memberName: 'Codex', note: '补充三大支柱对照表' });
 
 const csvRel = '数据/季度指标.csv';
@@ -266,7 +271,11 @@ try {
     const a = document.querySelector('#wb-media-player');
     Object.defineProperty(a, 'currentTime', { value: 0.8, configurable: true });
   });
+  await page.fill('#wb-ann-text', '保留标注草稿');
+  const position = await page.locator('#wb-media-player').evaluate(el => el.currentTime);
   await click(page, 'wb-mark-start');
+  assert.equal(await page.inputValue('#wb-ann-text'), '保留标注草稿');
+  assert.equal(await page.locator('#wb-media-player').evaluate(el => el.currentTime), position);
   await page.evaluate(() => {
     const a = document.querySelector('#wb-media-player');
     Object.defineProperty(a, 'currentTime', { value: 2.4, configurable: true });
@@ -282,6 +291,7 @@ try {
   await page.locator('.wb-file-main').filter({ hasText: '2026产品方案.md' }).click();
   await page.locator('.viewer-md').waitFor();
   await page.locator('.wb-ver-bar').waitFor();
+  assert.equal(await page.locator('.viewer-md [data-a="wb-restore"], .viewer-md #untrusted-action').count(), 0);
   await shot(page, '05a-workbench-markdown-versions');
 
   // 5b. 预览 CSV 表格
@@ -312,6 +322,12 @@ try {
   await page.locator('.wb-man-role').nth(2).fill('片头 3 秒旁白配音');
   await page.fill('#wb-man-note', '请按以上素材顺序合成 60 秒产品介绍视频脚本与分镜表。');
   await page.waitForTimeout(200);
+  await page.locator('#wb-man-note').blur();
+  await page.waitForFunction(() => document.querySelectorAll('.wb-man-row').length === 3);
+  await page.waitForTimeout(150);
+  const saved = env.artifacts.getManifest(env.id);
+  assert.deepEqual(saved.items.map(item => item.role), ['核心解说文案','封面与主视觉架构图','片头 3 秒旁白配音']);
+  assert.match(saved.note, /60 秒/);
   await shot(page, '06-workbench-manifest');
 
   // 7. 打开多 Agent 额度与 API 消耗中心（双 Tab 分别截图）
@@ -364,7 +380,7 @@ try {
 
   assert.deepEqual(pageErrors, [], `存在未捕获页面错误: ${pageErrors.join('; ')}`);
   assert.deepEqual(consoleErrors, [], `存在控制台错误: ${consoleErrors.join('; ')}`);
-  console.log(`HUB E2E 全场景通过！已输出 14 张高清截图至 ${shotDir}`);
+  console.log(`HUB E2E 全场景通过！已输出 ${screenshots.size} 张高清截图至 ${shotDir}`);
 } finally {
   await browser.close();
   env.close();

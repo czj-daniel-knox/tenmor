@@ -63,7 +63,7 @@ function evidenceCard(run) {
      ${run.contextFields?.length?`<span class="evidence-pill">${I('BookOpen',12)}已引用状态卡</span>`:''}
    </div>
    ${ev.unverified_items?.length?`<ul class="evidence-list">${ev.unverified_items.slice(0,4).map(x=>`<li>${h(x)}</li>`).join('')}</ul>`:''}
-   ${done?`<div class="evidence-signoff">
+   ${run.status==='completed'?`<div class="evidence-signoff">
      ${B('run-signoff-ok','Check','人工确认本轮产物验收通过',run.id,ev.human_signoff?.status==='approved'?'compact accent':'compact outline','确认验收',12)}
      ${B('run-signoff-reject','RotateCcw','退回本轮成果并记录意见',run.id,'compact outline','退回修订',12)}
      ${ev.files_touched?.length?B('files','Layers','去产物工作台审阅',run.id,'compact','打开产物',12):''}
@@ -167,12 +167,14 @@ export function fileViewer(s) {
 export function sideChat(s) {
  const sc=s.sideChat||{items:[],selection:null,member_id:''};
  const sel=sc.selection;
- const activeMemberId=sc.member_id||s.thread?.lead_id||'';
+ const eligible=s.members.filter(p=>['codex','pi','api'].includes(p.kind));
+ const activeMemberId=eligible.find(p=>p.id===sc.member_id)?.id||eligible.find(p=>p.id===s.thread?.lead_id)?.id||eligible[0]?.id;
  const items=sc.items||[];
  return `<div class="panel-pad side-chat-wrap">
    <div class="side-chat-head">
      <select id="side-member-select" class="review-select" aria-label="选择侧边回答成员">
-       ${s.members.map(p=>`<option value="${h(p.id)}" ${p.id===activeMemberId?'selected':''}>${h(p.name)}${p.id===s.thread?.lead_id?'（主）':p.kind==='api'?'（API）':''}</option>`).join('')}
+       ${!eligible.length?'<option value="">暂无可强制只读的成员</option>':''}
+       ${eligible.map(p=>`<option value="${h(p.id)}" ${p.id===activeMemberId?'selected':''}>${h(p.name)}${p.id===s.thread?.lead_id?'（主）':p.kind==='api'?'（API）':''}</option>`).join('')}
      </select>
      ${items.length||sel?B('side-clear','Trash2','清空侧边追问','','tiny','',14):''}
    </div>
@@ -456,7 +458,7 @@ export function detail(s,t) {
   ${!t.handoff&&t.dependencies?.length?'<p class="hint">依赖 '+t.dependencies.map(h).join('、')+'</p>':''}
   ${t.sent?.length?'<p class="hint">收到的材料 · '+t.sent.map(f=>h(f.name)).join('、')+'</p>':''}</details></div>
  ${handoffLinks(t)}
- ${items.length?`<div class="detail-section"><h4>执行活动 · ${t.events_total||items.length}</h4>
+ ${items.length||t.events_has_more?`<div class="detail-section"><h4>执行活动 · ${t.events_total||items.length}</h4>
   ${t.events_has_more?`<div style="margin-bottom:6px">${B('detail-more','History','加载更早的活动记录',String(t.events_next_before||''),'compact outline',`加载更早记录（剩余 ${t.events_next_before} 条）`,13)}</div>`:''}
   <div class="timeline">${items.map(e=>{
    const cls=e.status==='failed'||e.kind==='error'?'err':e.kind==='commandExecution'?'cmd':e.kind==='fileChange'?'edit':'';

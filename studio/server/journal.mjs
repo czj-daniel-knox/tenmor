@@ -33,6 +33,8 @@ export function brief(task) {
     id, run_id, member_id, name, kind, model, effort, actualModel, actualEffort,
     title, step, phase, status, started_at, updated_at, ended_at, created_at, files, usage,
     number: task.number,
+    artifact_ids: task.artifact_ids,
+    attempt_id: task.attempt_id,
     integratedReview: task.integratedReview,
     canMergeReview: task.canMergeReview,
     usedContext: task.usedContext,
@@ -108,12 +110,12 @@ export function buildEvidence(run) {
 
   // 关键修复（P0）：独立 verify 阶段的命令失败与异常必须纳入汇总，绝不能静默漏掉！
   for (const vt of verifyTasks) {
-    if (pool.includes(vt)) continue;
     for (const f of vt.files || []) files.add(f);
     const vRun = vt.metrics?.commandsRun || 0;
     const vFail = vt.metrics?.commandsFailed || 0;
     verifyCommandsRun += vRun;
     verifyCommandsFailed += vFail;
+    if (pool.includes(vt)) continue;
     commandsRun += vRun;
     commandsFailed += vFail;
     if (vRun > 0) {
@@ -134,6 +136,10 @@ export function buildEvidence(run) {
     }
   }
 
+  if (verifyTask?.integratedReview && verifyTask.phase !== 'verify') {
+    verifyCommandsRun += verifyTask.metrics?.commandsRun || 0;
+    verifyCommandsFailed += verifyTask.metrics?.commandsFailed || 0;
+  }
   if (verifyTask) {
     checks.push({
       id: `review-${verifyTask.id}`,
@@ -177,11 +183,11 @@ export function buildEvidence(run) {
       : (['failed', 'cancelled', 'declined'].includes(verifyTask.status) ? 'failed' : 'pending');
 
   let verification_state = 'unverified';
-  if (commandsFailed > 0 || humanSignoff?.status === 'rejected' || failed > 0) {
+  if (review_state === 'failed' || commandsFailed > 0 || humanSignoff?.status === 'rejected' || failed > 0) {
     verification_state = 'failed';
   } else if (run.stale_artifacts?.length) {
     verification_state = 'stale';
-  } else if (run.checkPending || blocked > 0 || issuesCount > 0 || run.status !== 'completed') {
+  } else if (execution_state !== 'completed' || review_state === 'pending' || run.checkPending || blocked > 0 || issuesCount > 0 || run.status !== 'completed') {
     verification_state = 'pending';
   } else if (humanSignoff?.status === 'approved' || commandsRun > 0 || verifyTask?.status === 'completed') {
     verification_state = 'passed';
@@ -189,18 +195,7 @@ export function buildEvidence(run) {
     verification_state = 'unverified';
   }
 
-  // verified 语义收紧：绝不把命令失败、独立 verify 失败、未解决 issues 或人工退回判为已核验
-  const verified = Boolean(
-    run.status === 'completed' &&
-    (!verifyTask || verifyTask.status === 'completed') &&
-    failed === 0 &&
-    blocked === 0 &&
-    commandsFailed === 0 &&
-    issuesCount === 0 &&
-    !run.checkPending &&
-    !run.stale_artifacts?.length &&
-    humanSignoff?.status !== 'rejected',
-  );
+  const verified = verification_state === 'passed';
 
   return {
     total_tasks: pool.length,
@@ -359,26 +354,40 @@ export class Journal {
   signoffRun(id, runId, { status = 'approved', note = '', versionIds = [] } = {}) {
     check(['approved', 'rejected'].includes(status), '无效的验收状态');
     const run = this.getRun(id, runId);
+    check(run.status === 'completed', '仅可签收已完成的轮次', 409);
+    if (status === 'approved' && this.artifacts) {
+      const tracked = new Set(run.tasks.flatMap(t => t.artifact_ids || []));
+      const items = this.artifacts.list(id);
+      check(Array.isArray(versionIds) && versionIds.every(v => items.some(a => a.current_version_id === v)), '签收版本已过期', 409);
+      const selected = items.filter(a => tracked.has(a.id) || versionIds.includes(a.current_version_id));
+      check([...tracked].every(aid => selected.some(a => a.id === aid)), '产物已移除，请先核对', 409);
+      for (const art of selected) this.artifacts.verifyVersion(art, art.current_version_id);
+      versionIds = selected.map(a => a.current_version_id);
+    }
     run.human_signoff = {
       status,
       note: String(note || '').trim().slice(0, 1000),
       at: now(),
-      ...(Array.isArray(versionIds) && versionIds.length ? { version_ids: versionIds.slice(0, 50) } : {}),
+      ...(Array.isArray(versionIds) && versionIds.length ? { version_ids: versionIds.slice(0, 200) } : {}),
     };
     if (status === 'approved') delete run.stale_artifacts;
     this.save(run);
     return overview(run);
   }
 
-  markRunsStaleForArtifact(id, artifactName) {
-    if (!id || !artifactName) return;
-    const list = this.runs(id).slice(0, 5);
-    for (const item of list) {
+  markRunsStaleForArtifact(id, art) {
+    const key = p => process.platform === 'win32' ? p.toLowerCase() : p;
+    const target = key(path.resolve(art.root, art.relative));
+    for (const item of this.runs(id)) {
       if (item.status !== 'completed') continue;
+      const signed = item.evidence?.human_signoff?.version_ids || [];
+      const touched = item.tasks.some(t => t.artifact_ids?.length
+        ? t.artifact_ids.includes(art.id)
+        : (t.files || []).some(f => typeof f === 'string' && key(path.resolve(art.root, f)) === target));
+      if (!touched && !art.versions.some(v => signed.includes(v.version_id) || v.source_run_id === item.id)) continue;
       const run = this.getRun(id, item.id);
-      const touched = (run.tasks || []).some((t) => (t.files || []).some((f) => path.basename(f) === artifactName || f === artifactName));
-      if (!touched && !run.human_signoff) continue;
-      run.stale_artifacts = [...new Set([...(run.stale_artifacts || []), artifactName])].slice(0, 20);
+      if (run.stale_artifacts?.includes(art.relative)) continue;
+      run.stale_artifacts = [...(run.stale_artifacts || []), art.relative];
       this.save(run);
     }
   }
@@ -408,12 +417,12 @@ export class Journal {
     // 游标分页读取任务事件，避免长会话 10MB+ 全量返回卡顿
     const allEvents = lines(this.log(id, tid));
     const totalEvents = allEvents.length;
-    const pageLimit = Number(limit) > 0 ? Math.min(500, Math.max(20, Number(limit))) : 0;
+    const pageLimit = Number(limit) > 0 ? Math.min(500, Math.max(1, Math.floor(Number(limit)))) : 0;
     let events = allEvents;
     let hasMore = false;
     let nextBefore = 0;
     if (pageLimit > 0) {
-      const end = Number(before) > 0 ? Math.min(totalEvents, Number(before)) : totalEvents;
+      const end = Number(before) > 0 ? Math.min(totalEvents, Math.floor(Number(before))) : totalEvents;
       const start = Math.max(0, end - pageLimit);
       events = allEvents.slice(start, end);
       hasMore = start > 0;

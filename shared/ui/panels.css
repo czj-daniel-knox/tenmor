@@ -358,6 +358,7 @@ label.radio{display:flex;flex-direction:row;align-items:center;gap:8px;margin:9p
 .wb-ver-pill.cur{border-color:var(--accent);color:var(--accent);font-weight:600}
 .wb-restore-btn{font-size:10.5px;padding:0 4px;border-radius:4px;background:var(--accent-bg);color:var(--accent)}
 .wb-image-stage{position:relative;border:1px solid var(--line);border-radius:11px;background:var(--tone);overflow:hidden;user-select:none;cursor:crosshair;display:grid;place-items:center}
+.wb-image-bounds{position:relative;max-width:100%;touch-action:none}
 .wb-image-stage img{display:block;max-width:100%;max-height:52vh;object-fit:contain;pointer-events:none}
 .wb-region-box{position:absolute;border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 20%,transparent);border-radius:4px;pointer-events:none}
 .wb-audio-stage{border:1px solid var(--line);border-radius:12px;background:var(--field);padding:14px;display:flex;flex-direction:column;gap:10px}

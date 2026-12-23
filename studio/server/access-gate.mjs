@@ -11,7 +11,7 @@ export function normalizeDirKey(dir) {
   try {
     resolved = fs.realpathSync(resolved);
   } catch {}
-  resolved = resolved.replace(/[\\/]+$/, '');
+  if (resolved !== path.parse(resolved).root) resolved = resolved.replace(/[\\/]+$/, '');
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
@@ -39,9 +39,7 @@ export class ResourceLockManager {
 
   writableDirsFor(thread) {
     if (!thread || thread.unassigned || thread.permission_mode !== 'workspace-write') return [];
-    const list = Array.isArray(thread.workspaces) && thread.workspaces.length
-      ? thread.workspaces
-      : [thread.workspace].filter(Boolean);
+    const list = [thread.workspace, ...(Array.isArray(thread.workspaces) ? thread.workspaces : [])];
     const seen = new Set();
     const result = [];
     for (const dir of list) {
@@ -80,7 +78,7 @@ export class ResourceLockManager {
     const conflict = this.findConflict(thread);
     if (conflict) {
       const err = new Error(
-        `另一会话「${conflict.holderTitle}」正在写入此项目目录（${path.basename(conflict.conflictDir)}），请等待完成，或切换为「只读」或「独立工作树」模式`,
+        `另一会话「${conflict.holderTitle}」正在写入此项目目录（${path.basename(conflict.conflictDir)}），请等待正在执行的任务完成，或切换为「只读」或「独立工作树」模式`,
       );
       err.status = 409;
       err.code = 'workspace_lock_conflict';
@@ -126,7 +124,8 @@ export function evaluateExecutionGate({
   injectedContext = false,
 } = {}) {
   const approval = effectiveApproval(member, thread, config);
-  const access = capability(member, permission, connection, approval);
+  const effectivePermission = entry === 'side' ? 'read-only' : permission;
+  const access = capability(member, effectivePermission, connection || {}, approval);
   const isApi = member?.kind === 'api';
 
   // 严格 API 外发材料确认门禁：所有入口（含侧边追问）共享同一安全规则
@@ -151,12 +150,8 @@ export function evaluateExecutionGate({
 
   // 侧边追问的只读执行保障强度判定
   const hardReadOnly = isApi || ['codex', 'pi'].includes(member?.kind);
-  const effectivePermission = entry === 'side'
-    ? (hardReadOnly ? 'read-only' : 'workspace-write')
-    : permission;
-
   return {
-    allowed: entry === 'side' ? Boolean(connection && !connection.disabled) : access.allowed,
+    allowed: Boolean(connection && access.allowed),
     note: access.note,
     approval,
     isApi,

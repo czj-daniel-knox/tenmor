@@ -203,6 +203,7 @@ export async function mount(bridge) {
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';
    if(s.id) save('room',s.id);
    s.layout();s.drawNav();s.restore();s.drawChat({reset:true});s.drawPanel();
+   if(s.id&&s.panel==='files')s.loadWorkbench().catch(s.fail);
    if(s.id&&s.panel==='diff')s.loadDiff().catch(s.fail);
    if(s.id&&s.panel==='side')s.loadSideChat().catch(()=>{});
  };
@@ -293,12 +294,16 @@ export async function mount(bridge) {
      return;
    }
    if(type==='artifacts'){
-     if(s.workbench) s.workbench.registered=d.artifacts||[];
+     if(s.workbench) {
+       s.workbench.registered=d.artifacts||[];
+       s.workbench.workspace=(s.workbench.workspace||[]).filter(f=>!s.workbench.registered.some(a=>a.relative===f.relative&&a.root===f.root));
+     }
      if(s.panel==='files') s.drawPanel();
      return;
    }
    if(type==='manifest'){
-     if(s.workbench) s.workbench.manifest=d.manifest||{items:[],note:''};
+     if(s.workbench?.saving)return;
+     if(s.workbench)s.workbench.manifest=d.manifest||{items:[],note:''};
      if(s.panel==='files') s.drawPanel();
      return;
    }
@@ -309,7 +314,7 @@ export async function mount(bridge) {
    if(type==='run'){
      const i=s.runs.findIndex(r=>r.id===d.run.id);
      if(i<0) s.runs.unshift(d.run);else s.runs[i]=d.run;
-     s.room.busy=['running','attention'].includes(d.run.status);
+     s.room.busy=s.runs.some(r=>['running','attention'].includes(r.status));
      const expand=()=>{if(id===s.id&&s.busy&&s.config.show_activity&&!s.plugin&&innerWidth>=1080&&!saved('hidePanel',false)&&!s.panel)s.showPanel('activity');};
      if(d.run.status==='attention'||d.run.tasks.length>1)expand();
      else if(i<0)setTimeout(()=>{if(s.runs.some(r=>r.id===d.run.id&&r.status==='running'))expand();},1300);

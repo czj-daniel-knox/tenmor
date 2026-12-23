@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { randomBytes } from 'node:crypto';
 import { classifyFile } from './artifacts.mjs';
 
@@ -31,7 +32,8 @@ export class MediaStreamHub {
       err.status = 404;
       throw err;
     }
-    const stat = fs.statSync(absPath);
+    absPath = fs.realpathSync.native(absPath);
+    const stat = fs.statSync(absPath, { bigint: true });
     if (!stat.isFile()) {
       const err = new Error('目标不是有效文件');
       err.status = 400;
@@ -48,7 +50,8 @@ export class MediaStreamHub {
       absPath,
       mime,
       kind,
-      size: stat.size,
+      dev: stat.dev,
+      ino: stat.ino,
       expiresAt: Date.now() + TOKEN_TTL_MS,
     });
     return {
@@ -56,7 +59,7 @@ export class MediaStreamHub {
       url: `/api/media/${grantToken}`,
       kind,
       mime,
-      bytes: stat.size,
+      bytes: Number(stat.size),
       expiresInSec: Math.round(TOKEN_TTL_MS / 1000),
     };
   }
@@ -64,13 +67,22 @@ export class MediaStreamHub {
   serve(req, res, grantToken) {
     this._prune();
     const grant = this.grants.get(grantToken);
-    if (!grant || !fs.existsSync(grant.absPath)) {
+    let fd;
+    let total;
+    try {
+      if (!grant) throw new Error();
+      fd = fs.openSync(grant.absPath, 'r');
+      // 在同一文件句柄上校验身份并读取，禁止凭证跟随路径替换。
+      const stat = fs.fstatSync(fd, { bigint: true });
+      if (!stat.isFile() || stat.dev !== grant.dev || stat.ino !== grant.ino) throw new Error();
+      total = Number(stat.size);
+    } catch {
+      if (fd !== undefined) fs.closeSync(fd);
+      this.grants.delete(grantToken);
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: '预览凭证已过期或文件不存在' }));
       return;
     }
-    const stat = fs.statSync(grant.absPath);
-    const total = stat.size;
     // 对 SVG 等强制执行严格无脚本沙盒 CSP，杜绝脚本注入
     const headers = {
       'Content-Type': grant.mime,
@@ -80,47 +92,32 @@ export class MediaStreamHub {
       'Content-Security-Policy': "default-src 'none'; sandbox",
     };
 
-    const rangeHeader = req.headers.range;
-    if (rangeHeader) {
-      const m = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim());
-      if (!m || (!m[1] && !m[2])) {
-        res.writeHead(416, { ...headers, 'Content-Range': `bytes */${total}` });
-        res.end();
-        return;
+    try {
+      const range = req.headers.range;
+      let start = 0, end = total - 1;
+      if (range !== undefined) {
+        const m = /^bytes=(\d*)-(\d*)$/i.exec(String(range).trim());
+        if (m?.[1]) {
+          start = Number(m[1]);
+          if (m[2]) end = Math.min(end, Number(m[2]));
+        } else if (m?.[2]) {
+          start = Math.max(0, total - Number(m[2]));
+        } else start = total;
+        if (start > end || start >= total) {
+          res.writeHead(416, { ...headers, 'Content-Range': `bytes */${total}` });
+          res.end();
+          return;
+        }
+        headers['Content-Range'] = `bytes ${start}-${end}/${total}`;
       }
-      let start = m[1] ? Number.parseInt(m[1], 10) : Math.max(0, total - Number.parseInt(m[2], 10));
-      let end = m[2] ? Number.parseInt(m[2], 10) : total - 1;
-      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
-        res.writeHead(416, { ...headers, 'Content-Range': `bytes */${total}` });
-        res.end();
-        return;
-      }
-      end = Math.min(end, total - 1);
-      const chunkLen = end - start + 1;
-      res.writeHead(206, {
-        ...headers,
-        'Content-Range': `bytes ${start}-${end}/${total}`,
-        'Content-Length': String(chunkLen),
-      });
-      if (req.method === 'HEAD') {
-        res.end();
-        return;
-      }
-      const stream = fs.createReadStream(grant.absPath, { start, end });
-      stream.on('error', () => { if (!res.writableEnded) res.end(); });
-      req.on('close', () => stream.destroy());
-      stream.pipe(res);
-      return;
+      headers['Content-Length'] = String(end - start + 1);
+      res.writeHead(range !== undefined ? 206 : 200, headers);
+      if (req.method === 'HEAD' || total === 0) return res.end();
+      const stream = fs.createReadStream(grant.absPath, { fd, start, end });
+      fd = undefined; // 流接管句柄，响应中断时由 pipeline 关闭。
+      pipeline(stream, res, () => {});
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
     }
-
-    res.writeHead(200, { ...headers, 'Content-Length': String(total) });
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
-    }
-    const stream = fs.createReadStream(grant.absPath);
-    stream.on('error', () => { if (!res.writableEnded) res.end(); });
-    req.on('close', () => stream.destroy());
-    stream.pipe(res);
   }
 }

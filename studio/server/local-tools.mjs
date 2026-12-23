@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { launch } from './desktop.mjs';
 import { check, read, write } from '../../shared/io.mjs';
 
 /**
@@ -86,7 +86,7 @@ function detectKnownLocalApps() {
     path.join(localApp, 'Programs', 'Microsoft VS Code', 'Code.exe'),
     path.join(pf, 'Microsoft VS Code', 'Code.exe'),
     path.join(pf86, 'Microsoft VS Code', 'Code.exe'),
-    findOnPath(['Code.exe', 'code.cmd']),
+    findOnPath(['Code.exe']),
   ]);
 
   const wordExe = firstExisting([
@@ -181,6 +181,18 @@ function detectKnownLocalApps() {
   return apps;
 }
 
+// 打开器只接收文件参数。旧配置也要在启动时复核，不采信自定义参数模板。
+function validateExecutable(raw) {
+  const interpreter = /^(?:cmd|command|powershell(?:_ise)?|pwsh|[cw]script|mshta|(?:ba|da|z|k|fi)?sh|wsl|wt|conhost|rundll32|regsvr32|msiexec|node(?:js)?|deno|bun|pyw?|pythonw?[\d.]*|perl|rubyw?|php|javaw?|dotnet|explorer)(?:\.exe)?$/i;
+  check(raw && path.isAbsolute(raw), '请指定本地应用的绝对路径');
+  check(!interpreter.test(path.win32.basename(raw)), '禁止将系统 Shell 或解释器登记为外部打开器');
+  check(fs.statSync(raw, { throwIfNoEntry: false })?.isFile(), '本地应用路径无效');
+  const real = fs.realpathSync.native(raw);
+  check(!interpreter.test(path.basename(real)), '禁止将系统 Shell 或解释器登记为外部打开器');
+  check(/\.exe$/i.test(real) && !/^(?:\\\\|\/\/)/.test(real) && !real.slice(2).includes(':'), '请选择本机 .exe 应用');
+  return real;
+}
+
 export class LocalToolsStore {
   constructor(dataDir) {
     this.dataDir = dataDir;
@@ -231,11 +243,10 @@ export class LocalToolsStore {
     let nextCustom = Array.isArray(prev.customApps) ? [...prev.customApps] : [];
     if (patch.addApp && typeof patch.addApp === 'object') {
       const name = String(patch.addApp.name || '').trim().slice(0, 48);
-      const executable = String(patch.addApp.executable || '').trim();
       check(name, '请填写本地应用名称');
-      check(executable && path.isAbsolute(executable) && fs.existsSync(executable), '本地应用路径不存在，请选择有效的可执行文件');
-      check(!/(?:cmd|powershell|pwsh|wscript|cscript|mshta|bash|sh)\.exe$/i.test(path.basename(executable)), '禁止将系统 Shell 登记为外部打开器');
+      const executable = validateExecutable(String(patch.addApp.executable || '').trim());
       const id = String(patch.addApp.id || ('custom-' + Date.now().toString(36))).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+      check(id && !this.detectedApps().some(app => app.id === id), '本地应用标识无效或与内置应用冲突');
       const entry = {
         id,
         name,
@@ -251,6 +262,9 @@ export class LocalToolsStore {
     }
     if (patch.removeAppId) {
       nextCustom = nextCustom.filter((x) => x.id !== patch.removeAppId);
+      for (const rule of Object.keys(nextOverrides)) {
+        if (nextOverrides[rule] === patch.removeAppId) delete nextOverrides[rule];
+      }
     }
     write(this.configFile, { overrides: nextOverrides, customApps: nextCustom });
     return this.getConfig();
@@ -275,31 +289,28 @@ export class LocalToolsStore {
   /**
    * 仅允许用于用户主动触发的“外部打开”（open 级别），严禁经由 shell 拼接。
    */
-  openWithLocalApp(absFilePath, { appId = '', reveal = false } = {}) {
-    check(absFilePath && path.isAbsolute(absFilePath) && fs.existsSync(absFilePath), '目标文件不存在', 404);
-    if (/\.(?:exe|bat|cmd|ps1|vbs|msi|com|scr|pif)$/i.test(absFilePath) && !reveal) {
-      check(false, '出于安全限制，不直接运行可执行文件，请在文件夹中查看', 403);
+  async openWithLocalApp(absFilePath, { appId = '', reveal = false } = {}) {
+    check(absFilePath && path.isAbsolute(absFilePath) && fs.statSync(absFilePath, { throwIfNoEntry: false })?.isFile(), '目标文件不存在', 404);
+    const file = fs.realpathSync.native(absFilePath);
+    const windows = process.platform === 'win32';
+    const explorer = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+    if (reveal) {
+      if (windows) await launch(explorer, ['/select,', file]);
+      else await launch(process.platform === 'darwin' ? 'open' : 'xdg-open', [path.dirname(file)]);
+      return { ok: true, openedWith: '文件夹', privilege: 'view' };
     }
-    if (reveal && process.platform === 'win32') {
-      spawn('explorer.exe', ['/select,' + absFilePath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      return { ok: true, openedWith: '文件资源管理器', privilege: 'view' };
-    }
-    const { app } = this.resolveOpenerForFile(absFilePath, appId);
-    if (!app || app.id === 'system' || !app.executable || !fs.existsSync(app.executable)) {
-      if (process.platform === 'win32') {
-        spawn('explorer.exe', [absFilePath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      } else {
-        spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [absFilePath], { detached: true, stdio: 'ignore' }).unref();
-      }
-      return { ok: true, openedWith: '系统默认关联程序', appId: 'system', privilege: 'open' };
-    }
-    const isCmd = process.platform === 'win32' && /\.cmd$/i.test(app.executable);
-    const args = (app.argsTemplate || ['{file}']).map((arg) => (arg === '{file}' ? absFilePath : arg));
-    if (isCmd) {
-      // 对 code.cmd 等包装器使用固定独立参数通过 cmd /c，绝不拼接整行字符串
-      spawn('cmd.exe', ['/d', '/c', app.executable, ...args], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    check(!/\.(exe|bat|cmd|ps1|vbs|msi|com|scr|pif|lnk|url|hta|reg|cpl|wsf|jse|vbe|msc|appref-ms)$/i.test(file), '请在文件夹中查看可执行文件', 403);
+    const { app } = this.resolveOpenerForFile(file, appId);
+    check(app.privilege === 'open', '应用不具备打开权限', 403);
+    if (app.id === 'system') {
+      // 系统关联可能执行脚本，仅对明确的数据文件使用。
+      check(/\.(txt|log|md|markdown|mdx|tex|latex|bib|csv|tsv|json|yml|yaml|toml|xml|png|jpe?g|webp|gif|svg|bmp|pdf|docx?|rtf|xlsx?|pptx?|mp3|wav|flac|m4a|ogg|aac|mp4|mov|webm|mkv|avi|m4v)$/i.test(file), '请指定专业编辑器或在文件夹中查看', 403);
+      await launch(windows ? explorer : process.platform === 'darwin' ? 'open' : 'xdg-open', [file]);
     } else {
-      spawn(app.executable, args, { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+      const exe = validateExecutable(app.executable);
+      const builtin = this.detectedApps().includes(app);
+      check(builtin || app.extensions?.some(ext => ext === '*' || ext === path.extname(file).toLowerCase()), '打开器不支持该类型文件', 403);
+      await launch(exe, builtin && app.id === 'vscode' ? ['-r', file] : [file]);
     }
     return { ok: true, openedWith: app.name, appId: app.id, privilege: 'open' };
   }

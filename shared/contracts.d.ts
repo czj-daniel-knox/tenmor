@@ -178,7 +178,7 @@ export type AnnotationAnchor =
   | { type: 'time-range'; start_sec: number; end_sec: number }
   | { type: 'page-region'; page: number; x?: number; y?: number; w?: number; h?: number }
   | { type: 'cell-range'; sheet?: string; range: string }
-  | { type: 'whole' };
+  | { type: 'whole'; label?: string };
 
 export interface ReviewAnnotation {
   id: string;

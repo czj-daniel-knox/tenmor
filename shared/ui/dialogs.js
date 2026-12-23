@@ -66,7 +66,7 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
      const result=await s.api('usage',{force,range:s.ledgerRange||'week'});
      s.usage=result.items||[];
      s.usageDetail=result;
-     if(result.ledger) s.ledger=result.ledger;
+     if(result.ledger?.range===(s.ledgerRange||'week'))s.ledger=result.ledger;
    }finally{
      s.usageLoading=false;
      if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
@@ -336,7 +336,9 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
   },
   'ledger-range':async range=>{
     s.ledgerRange=range;
-    s.ledger=await s.api('usage.ledger',{range});
+    const ledger=await s.api('usage.ledger',{range});
+    if(s.ledgerRange!==range)return;
+    s.ledger=ledger;
     if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
     if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
   },
@@ -380,10 +382,12 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
   },
   'pb-use':async pbId=>{
     const topic=$('#pb-topic')?.value?.trim()||'';
+    const id=s.id;
     const res=await s.api('playbooks.render',{playbook_id:pbId,topic});
+    if(s.id!==id||s.modal!=='playbooks')return;
     s.closeDialog();
     const ed=$('#composer');
-    if(ed){ed.value=res.text;s.compose();s.draft();ed.focus();}
+    if(ed){ed.value=ed.value.trim()?ed.value+'\n\n'+res.text:res.text;s.compose();s.draft();ed.focus();}
     s.notice('已套用协作剧本到输入框，确认或微调后即可发送');
   },
   'pb-del':async pbId=>{

@@ -120,6 +120,7 @@ export class Registry {
         if(input.pricing&&typeof input.pricing==='object') {
           const inR=Number(input.pricing.inputPer1M||0), outR=Number(input.pricing.outputPer1M||0), cacheR=input.pricing.cachePer1M!==undefined&&input.pricing.cachePer1M!==''?Number(input.pricing.cachePer1M):undefined;
           const cur=String(input.pricing.currency||'USD').trim().toUpperCase().slice(0,8)||'USD';
+          check([inR,outR,cacheR??0].every(n=>Number.isFinite(n)&&n>=0)&&/^[A-Z]{3,8}$/.test(cur),'请填写有效的非负单价与币种');
           if(inR>0||outR>0) c.pricing={inputPer1M:Math.max(0,inR),outputPer1M:Math.max(0,outR),...(Number.isFinite(cacheR)&&cacheR>=0?{cachePer1M:cacheR}:{}),currency:cur};
           else delete c.pricing;
         } else delete c.pricing;
