@@ -745,4 +745,18 @@ test('HUB-26: 零依赖 OOXML 解析器支持 .docx 标题/表格直读与 .xlsx
   const bad = path.join(root, 'corrupt.docx');
   fs.writeFileSync(bad, Buffer.from([1, 2, 3, 4]));
   assert.equal(parseDocxPreview(bad), null);
+
+  // 畸形超大 Unicode 实体与代理区实体不崩溃，插件端禁止 allow_external 绕过打开外部文件
+  const weirdDoc = path.join(root, 'weird.docx');
+  fs.writeFileSync(weirdDoc, makeZip([['word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>正常&#99999999;&#xD800;文本</w:t></w:r></w:p></w:body></w:document>']]));
+  const parsedWeird = parseDocxPreview(weirdDoc);
+  assert.equal(parsedWeird.blocks[0].text, '正常文本');
+
+  const { svc } = await bootService(t);
+  const ws = mkDir('hub-ext-open-');
+  const { thread_id: tid } = await svc.invoke('create', { workspace: ws });
+  await assert.rejects(
+    svc.invoke('file.open', { id: tid, relative: weirdDoc, allow_external: true }, 'plugin'),
+    { status: 403 },
+  );
 });

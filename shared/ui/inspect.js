@@ -160,7 +160,8 @@ export function mountPanels(s) {
    const extraHtml='<hr>'+(locateAct?row(locateAct,'FolderOpen','在文件夹中定位'):'')+(copyPath?row('copy-path','Copy','复制完整路径',copyPath):'')+(refreshAct?row(refreshAct,'RefreshCw','检测外部修改'):'');
    s.pop(el,'<h5>选择本机软件打开</h5>'+itemsHtml+ruleSetHtml+extraHtml,'opener-pop','opener-menu');
  }
- function upsertViewerTab(entry) {
+ let viewerSeq=0;
+ function upsertViewerTab(entry,{activate=true}={}) {
    if(!Array.isArray(s.viewerTabs)) s.viewerTabs=[];
    const idx=s.viewerTabs.findIndex(t=>t.id===entry.id);
    if(idx>=0) s.viewerTabs[idx]={...s.viewerTabs[idx],...entry};
@@ -168,12 +169,14 @@ export function mountPanels(s) {
      s.viewerTabs.push(entry);
      if(s.viewerTabs.length>10) s.viewerTabs.shift();
    }
-   s.viewerTabId=entry.id;
-   s.viewer=s.viewerTabs.find(t=>t.id===entry.id)||entry;
+   if(activate) {
+     s.viewerTabId=entry.id;
+     s.viewer=s.viewerTabs.find(t=>t.id===entry.id)||entry;
+   }
  }
  s.openFileInSidebar=async(ref,{allowExternal=false,allowDir=false,full=false}={})=>{
    if(!s.id)return;
-   const id=s.id;
+   const id=s.id,seq=++viewerSeq;
    const prev=s.panel&&s.panel!=='viewer'?s.panel:(s.lastPanel||'activity');
    s.lastPanel=prev;
    const normRef=String(ref||'').replace(/^file:\/\/\//i,'').replace(/#L\d+.*$|:\d+.*$/,'').replace(/\//g,'\\').toLowerCase();
@@ -185,7 +188,8 @@ export function mountPanels(s) {
    s.showPanel('viewer');
    try{
      const info=await s.api('reference',{id,ref,allow_external:alreadyAllowed,full});
-     if(s.id!==id||s.panel!=='viewer')return;
+     if(s.id!==id)return;
+     const isCurrent=seq===viewerSeq&&s.panel==='viewer';
      if(info.scope==='external') {
        if(!s.allowedExternalFiles) s.allowedExternalFiles=new Set();
        s.allowedExternalFiles.add(normRef);
@@ -204,23 +208,24 @@ export function mountPanels(s) {
          if(cur) cur.id=resolvedId;
        }
      }
-     upsertViewerTab({id:resolvedId,ref,title:info.name||shortTitle,loading:false,full:!!full,mdRender:info.kind==='markdown',sheetIdx:0,info,external:null,ambiguous:null,error:''});
-     s.drawPanel(true);
-     setTimeout(()=>$('#panel-body .line-selected')?.scrollIntoView({block:'center'}),20);
+     upsertViewerTab({id:resolvedId,ref,title:info.name||shortTitle,loading:false,full:!!full,mdRender:info.kind==='markdown',sheetIdx:0,info,external:null,ambiguous:null,error:''},{activate:isCurrent});
+     if(s.panel==='viewer') s.drawPanel(true);
+     if(isCurrent) setTimeout(()=>$('#panel-body .line-selected')?.scrollIntoView({block:'center'}),20);
    }catch(err){
-     if(s.id!==id||s.panel!=='viewer')return;
+     if(s.id!==id)return;
+     const isCurrent=seq===viewerSeq&&s.panel==='viewer';
      if(err?.code==='external_file'&&err.meta) {
-       upsertViewerTab({id:tabId,ref,title:err.meta.name||shortTitle,loading:false,full:false,mdRender:false,info:null,external:err.meta,ambiguous:null,error:''});
-       s.drawPanel(true);
+       upsertViewerTab({id:tabId,ref,title:err.meta.name||shortTitle,loading:false,full:false,mdRender:false,info:null,external:err.meta,ambiguous:null,error:''},{activate:isCurrent});
+       if(s.panel==='viewer') s.drawPanel(true);
        return;
      }
      if(err?.code==='ambiguous_file'&&err.meta) {
-       upsertViewerTab({id:tabId,ref,title:err.meta.query||shortTitle,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:err.meta,error:''});
-       s.drawPanel(true);
+       upsertViewerTab({id:tabId,ref,title:err.meta.query||shortTitle,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:err.meta,error:''},{activate:isCurrent});
+       if(s.panel==='viewer') s.drawPanel(true);
        return;
      }
-     upsertViewerTab({id:tabId,ref,title:shortTitle,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:null,error:err?.message||'无法读取该文件'});
-     s.drawPanel(true);
+     upsertViewerTab({id:tabId,ref,title:shortTitle,loading:false,full:false,mdRender:false,info:null,external:null,ambiguous:null,error:err?.message||'无法读取该文件'},{activate:isCurrent});
+     if(s.panel==='viewer') s.drawPanel(true);
    }
  };
  s.loadRules=async()=>{

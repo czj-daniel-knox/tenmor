@@ -10,6 +10,7 @@ import zlib from 'node:zlib';
 
 const MAX_ZIP_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 8 * 1024 * 1024;
+const MAX_TOTAL_UNCOMP_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRIES = 300;
 
 function readZipEntries(absPath, wantedNames = null) {
@@ -39,6 +40,7 @@ function readZipEntries(absPath, wantedNames = null) {
 
   const map = new Map();
   let pos = cdOffset;
+  let totalUncomp = 0;
   const count = Math.min(totalEntries, MAX_ENTRIES);
   for (let i = 0; i < count && pos + 46 <= buf.length; i += 1) {
     if (buf.readUInt32LE(pos) !== 0x02014b50) break;
@@ -49,25 +51,32 @@ function readZipEntries(absPath, wantedNames = null) {
     const extraLen = buf.readUInt16LE(pos + 30);
     const commentLen = buf.readUInt16LE(pos + 32);
     const localOff = buf.readUInt32LE(pos + 42);
+    if (pos + 46 + nameLen > buf.length) break;
     const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8').replace(/\\/g, '/');
     pos += 46 + nameLen + extraLen + commentLen;
 
     const want = !wantedNames || (typeof wantedNames === 'function' ? wantedNames(name) : wantedNames.has(name));
     if (!want) continue;
     if (uncompSize > MAX_ENTRY_BYTES || compSize > MAX_ENTRY_BYTES) continue;
+    if (totalUncomp + uncompSize > MAX_TOTAL_UNCOMP_BYTES) continue;
     if (localOff + 30 > buf.length || buf.readUInt32LE(localOff) !== 0x04034b50) continue;
 
     const lNameLen = buf.readUInt16LE(localOff + 26);
     const lExtraLen = buf.readUInt16LE(localOff + 28);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
-    if (dataStart + compSize > buf.length) continue;
+    if (dataStart < localOff || dataStart + compSize > buf.length) continue;
 
     const rawSlice = buf.subarray(dataStart, dataStart + compSize);
     try {
       if (method === 0) {
+        if (totalUncomp + rawSlice.length > MAX_TOTAL_UNCOMP_BYTES) continue;
+        totalUncomp += rawSlice.length;
         map.set(name, rawSlice.toString('utf8'));
       } else if (method === 8) {
-        const out = zlib.inflateRawSync(rawSlice, { maxOutputLength: MAX_ENTRY_BYTES });
+        const remain = Math.min(MAX_ENTRY_BYTES, MAX_TOTAL_UNCOMP_BYTES - totalUncomp);
+        if (remain <= 0) continue;
+        const out = zlib.inflateRawSync(rawSlice, { maxOutputLength: remain });
+        totalUncomp += out.length;
         map.set(name, out.toString('utf8'));
       }
     } catch {
@@ -86,11 +95,11 @@ function decodeXmlEntities(str) {
     .replace(/&apos;/g, "'")
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
       const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : '';
     })
     .replace(/&#(\d+);/g, (_, dec) => {
       const cp = parseInt(dec, 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : '';
     });
 }
 
@@ -335,8 +344,8 @@ export function parseXlsxPreview(absPath) {
   const relRe = /<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/gi;
   let rMatch;
   while ((rMatch = relRe.exec(relsXml)) !== null) {
-    const target = rMatch[2].replace(/^\/+/, '');
-    relMap.set(rMatch[1], target.startsWith('xl/') ? target : `xl/${target}`);
+    const clean = rMatch[2].replace(/\\/g, '/').replace(/^\/+/, '').replace(/^(?:\.\.\/)+/, '');
+    relMap.set(rMatch[1], clean.startsWith('xl/') ? clean : `xl/${clean}`);
   }
 
   const wbXml = entries.get('xl/workbook.xml') || '';

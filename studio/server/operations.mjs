@@ -330,6 +330,7 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
             return localTools.openWithLocalApp(abs,{appId:b.app_id||'',reveal:false});
           }
           if(b.allow_external && path.isAbsolute(b.relative)) {
+            check(client==='desktop','请在独立桌面应用中打开项目外本机文件',403);
             const candidate=path.resolve(b.relative);
             check(fs.statSync(candidate,{throwIfNoEntry:false})?.isFile(),'目标文件不存在',404);
             const real=fs.realpathSync.native(candidate);
