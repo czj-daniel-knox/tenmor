@@ -470,6 +470,82 @@ export function mountActions(s) {
       clearTimeout(el._ct);el._ct=setTimeout(()=>{el.classList.remove('copied');el.innerHTML=I('CopyClean',14,'thin');},1400);
     }
   },
+  'recall-edit':async v=>{
+    if(!s.id||s.requesting)return;
+    s.requesting=true;s.compose();
+    try {
+      const id=s.id;
+      const res=await s.api('recall',{id,message_id:v});
+      const fresh=await s.api('room',{id});
+      if(s.id!==id)return;
+      s.editingMsgId='';
+      s.room=fresh;
+      s.refreshThreads(fresh.thread);
+      s.drawChat();s.drawPanel();
+      if(res?.recalled) {
+        input.value=res.recalled.text||'';
+        if(Array.isArray(res.recalled.attachments)&&res.recalled.attachments.length) {
+          const exists=new Set(s.files.map(f=>f.id));
+          s.files=[...res.recalled.attachments.filter(a=>a?.id&&!exists.has(a.id)),...s.files];
+        }
+        if(Array.isArray(res.recalled.quotes)&&res.recalled.quotes.length) {
+          s.quotes=res.recalled.quotes;
+        }
+        s.memo=false;
+        s.compose();s.draft();
+        input.focus();
+        input.setSelectionRange(input.value.length,input.value.length);
+      }
+      s.notice('已停止当前任务并撤回消息，可重新编辑发送');
+    } finally {s.requesting=false;s.compose();}
+  },
+  'edit-msg':v=>{
+    const m=s.messages.find(x=>x.id===v&&x.sender==='user');if(!m)return;
+    const activeRun=s.runs.find(r=>['running','attention'].includes(r.status));
+    if(m.kind!=='memo'&&m.kind!=='supplement'&&activeRun&&m.run_id===activeRun.id) {
+      return s.a['recall-edit'](v);
+    }
+    s.editingMsgId=m.id;
+    s.drawChat();
+    const box=$('#msg-edit-input');
+    if(box){s.autoSize(box);box.focus();box.setSelectionRange(box.value.length,box.value.length);}
+  },
+  'edit-msg-cancel':()=>{
+    if(!s.editingMsgId)return;
+    s.editingMsgId='';
+    s.drawChat();
+  },
+  'edit-msg-save':async v=>{
+    const m=s.messages.find(x=>x.id===v&&x.sender==='user');if(!m)return;
+    const box=$('#msg-edit-input');
+    const text=String(box?.value||'').trim();
+    if(!text)return s.notice('消息内容不能为空');
+    if(m.kind==='memo') {
+      const updated=await s.api('message.edit',{id:s.id,message_id:m.id,text});
+      const idx=s.messages.findIndex(x=>x.id===m.id);
+      if(idx>=0)s.messages[idx]=updated;
+      s.editingMsgId='';
+      s.drawChat();
+      s.notice('已保存备忘修改');
+      return;
+    }
+    if(s.busy)return s.notice('当前会话正在执行任务，请先停止或撤回正在进行的任务后再编辑历史消息');
+    if(s.requesting)return;
+    s.requesting=true;s.compose();
+    try {
+      const origAttIds=(m.attachments||[]).map(a=>typeof a==='object'?a.id:a).filter(Boolean);
+      const origQuotes=Array.isArray(m.quotes)?m.quotes:[];
+      const forked=await s.api('fork',{id:s.id,message_id:m.id,exclude_message:true,extra_attachments:origAttIds});
+      s.editingMsgId='';
+      s.refreshThreads(forked);
+      const opened=await s.open(forked.thread_id);
+      if(!opened)return;
+      await s.api('send',{id:forked.thread_id,text,attachments:origAttIds,...(origQuotes.length?{quotes:origQuotes}:{})});
+      const fresh=await s.api('room',{id:forked.thread_id});
+      if(s.id===forked.thread_id){s.room=fresh;s.drawChat();s.drawPanel();s.end();}
+      s.notice('已从新分支重新发送修改后的消息');
+    } finally {s.requesting=false;s.compose();}
+  },
   fork:async v=>{
     if(!s.id)return;
     const forked=await s.api('fork',{id:s.id,message_id:v});
@@ -565,13 +641,14 @@ export function mountActions(s) {
  });
  document.addEventListener('input',e=>{
    if(e.target.id==='task-input'&&s.config.save_drafts)s.save('task.'+s.taskId,e.target.value);
+   if(e.target.id==='msg-edit-input')s.autoSize(e.target);
  });
  document.addEventListener('keydown',async e=>{
    if(e.isComposing||e.keyCode===229)return;
    const ctrl=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
    try{
     if(k==='escape') {
-     if(s.menu)s.closeMenu();else if(s.modal)s.closeDialog();else if(s.small&&s.navOpen)s.a.nav();else if(s.taskId)s.a.back();else if(s.panel)s.showPanel('');
+     if(s.menu)s.closeMenu();else if(s.modal)s.closeDialog();else if(s.editingMsgId){s.editingMsgId='';s.drawChat();}else if(s.small&&s.navOpen)s.a.nav();else if(s.taskId)s.a.back();else if(s.panel)s.showPanel('');
      return;
     }
     if(s.menu&&['arrowdown','arrowup','arrowright','arrowleft','enter'].includes(k)){
@@ -606,6 +683,7 @@ export function mountActions(s) {
     }
     if(k==='enter'&&!e.shiftKey){
      if(e.target.id==='proj-manual-path'){e.preventDefault();s.a['proj-add-manual']();return;}
+     if(e.target.id==='msg-edit-input'&&ctrl){e.preventDefault();await s.a['edit-msg-save'](e.target.dataset.msg);return;}
      if(e.target.id==='side-input'){e.preventDefault();await s.a['side-send']();return;}
      if(e.target.id==='ann-text'&&ctrl){e.preventDefault();await s.a['ann-save']();return;}
      if(e.target.id==='query'){e.preventDefault();$('#results button')?.click();}

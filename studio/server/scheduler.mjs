@@ -609,10 +609,11 @@ export class Scheduler extends Journal {
   }
   complete(x) {
     const {run,id}=x;
-    if(x.cancel) run.status='cancelled';
+    if(x.recalled) run.status='withdrawn';
+    else if(x.cancel) run.status='cancelled';
     run.ended_at=now();
     for(const t of run.tasks) if(['queued','running','attention'].includes(t.status)) {
-      t.status='cancelled';t.step='已停止';t.ended_at=now();delete t.request;
+      t.status='cancelled';t.step=x.recalled?'已撤回':'已停止';t.ended_at=now();delete t.request;
     }
     run.accounting=account(x,this.runs(id));
     this.save(run);
@@ -621,7 +622,7 @@ export class Scheduler extends Journal {
         if(this.reviews.markRespondedByRun(id,run.id))this.publish('review',id,{annotations:this.reviews.list(id)});
       } catch {}
     }
-    this.publish('thread',id,{thread:this.store.finishRound(id,run.status==='completed'?'idle':run.status)});
+    this.publish('thread',id,{thread:this.store.finishRound(id,(run.status==='completed'||run.status==='withdrawn')?'idle':run.status)});
     this.active.delete(id);
     this.resourceLocks.release(id);
     for(const f of this.followups(id)) {
@@ -713,6 +714,35 @@ export class Scheduler extends Journal {
       tc.controller.abort();
     }
     return {ok:true};
+  }
+  /**
+   * 撤回正在执行的当前轮次并释放写锁，将触发该轮次的用户消息原文/附件/引用交还前端重新编辑。
+   */
+  async recall(id,messageId='') {
+    const x=check(this.active.get(id),'当前没有正在进行的任务，无法撤回',409);
+    const runId=x.run.id;
+    const msgs=this.store.getMessages(id,{limit:10000});
+    const userMsg=msgs.find(m=>m.sender==='user'&&m.run_id===runId&&m.kind!=='supplement'&&m.kind!=='memo'&&(!messageId||m.id===messageId));
+    check(userMsg,'只能撤回当前正在执行的任务消息',409);
+    x.recalled=true;
+    this.stop(id);
+    await this.settle(id);
+    const finished=this.getRun(id,runId)||x.run;
+    finished.status='withdrawn';
+    finished.ended_at=finished.ended_at||now();
+    this.save(finished);
+    const {recalled}=this.store.removeRunMessages(id,runId,userMsg.id);
+    this.publish('external',id,{recalled:userMsg.id,run_id:runId});
+    return {
+      ok:true,
+      run_id:runId,
+      recalled:{
+        id:userMsg.id,
+        text:recalled?.summary||userMsg.summary||'',
+        attachments:Array.isArray(recalled?.attachments)?recalled.attachments:[],
+        quotes:Array.isArray(recalled?.quotes)?recalled.quotes:[],
+      },
+    };
   }
   history(id,member) {
     const pairs=[];

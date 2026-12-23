@@ -170,7 +170,7 @@ export class StudioStore extends CollabStore {
     }
     return t;
   }
-  forkConversation(sourceId,{message_id='',title=''}={},catalog=[]) {
+  forkConversation(sourceId,{message_id='',exclude_message=false,title=''}={},catalog=[]) {
     const src=check(this.getThread(validId(sourceId)),'找不到源会话',404);
     const allMsgs=this.getMessages(src.thread_id,{limit:10000});
     let picked=allMsgs;
@@ -178,8 +178,8 @@ export class StudioStore extends CollabStore {
     if(message_id) {
       const idx=allMsgs.findIndex(m=>m.id===message_id);
       check(idx>=0,'找不到要分支的目标消息',404);
-      picked=allMsgs.slice(0,idx+1);
-      cutMsg=allMsgs[idx];
+      picked=exclude_message?allMsgs.slice(0,idx):allMsgs.slice(0,idx+1);
+      cutMsg=exclude_message?(allMsgs[idx-1]||null):allMsgs[idx];
     }
     const threadId=uid('room');
     const unassigned=Boolean(src.unassigned);
@@ -370,6 +370,49 @@ export class StudioStore extends CollabStore {
       t.pending_lead_id='';
       t.status=status;
     });
+  }
+  _rewriteMessages(threadId,list) {
+    const id=validId(threadId);
+    const filePath=path.join(this.messagesDir,`${id}.jsonl`);
+    const body=list.map(m=>JSON.stringify(m)).join('\n')+(list.length?'\n':'');
+    const tmp=`${filePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.mkdirSync(path.dirname(filePath),{recursive:true});
+    fs.writeFileSync(tmp,body,'utf8');
+    fs.renameSync(tmp,filePath);
+  }
+  updateMemoMessage(threadId,messageId,nextText) {
+    const id=validId(threadId);
+    const text=String(nextText||'').trim();
+    check(text,'消息内容不能为空');
+    const all=this.getMessages(id,{limit:10000});
+    const idx=all.findIndex(m=>m.id===messageId);
+    check(idx>=0,'找不到该条消息',404);
+    const target=all[idx];
+    check(target.sender==='user'&&target.kind==='memo','仅个人备忘支持原地修改',400);
+    const updated={...target,summary:text,edited_at:now()};
+    all[idx]=updated;
+    this._rewriteMessages(id,all);
+    this.change(id,()=>{});
+    return updated;
+  }
+  removeRunMessages(threadId,runId,messageId='') {
+    const id=validId(threadId);
+    const all=this.getMessages(id,{limit:10000});
+    const userMsg=all.find(m=>m.sender==='user'&&((messageId&&m.id===messageId)||(!messageId&&runId&&m.run_id===runId)));
+    const targetRun=runId||userMsg?.run_id||'';
+    const removedIds=new Set();
+    const kept=all.filter(m=>{
+      const drop=(userMsg&&m.id===userMsg.id)||(targetRun&&m.run_id===targetRun);
+      if(drop) removedIds.add(m.id);
+      return !drop;
+    });
+    if(removedIds.size) {
+      this._rewriteMessages(id,kept);
+      this.change(id,t=>{
+        if(Array.isArray(t.bookmarks)) t.bookmarks=t.bookmarks.filter(b=>!removedIds.has(b));
+      });
+    }
+    return {recalled:userMsg||null,removed:removedIds.size};
   }
 }
 export function directory(dir) {

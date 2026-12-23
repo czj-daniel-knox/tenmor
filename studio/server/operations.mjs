@@ -17,7 +17,7 @@ import {pickFolder,pickFiles,attachedFile,projectFile,openProject,showFolder,sho
 import {directory,sameWorkspacePath} from './conversations.mjs';
 
 const pluginOps=new Set(('bootstrap room draft.save draft.get messages poll usage usage.ledger watch.list watch.add watch.cancel watch.check watch.send codex.open codex.sessions '+
-  'create fork patch bookmark reference member members send stop edit resend retry answer detail context preview attach files skills workspaces projects project.save project.remove pick pick.files diff file.open desktop '+
+  'create fork patch bookmark reference member members send stop recall message.edit edit resend retry answer detail context preview attach files skills workspaces projects project.save project.remove pick pick.files diff file.open desktop '+
   'review.list review.add review.update review.remove review.send pending.list handoff.prepare rules worktree.list worktree.patch worktree.preview worktree.apply worktree.remove '+
   'artifacts.list artifacts.register artifacts.refresh artifacts.restore artifacts.preview manifest.get manifest.save manifest.send run.signoff '+
   'tools.list tools.open playbooks.list playbooks.save playbooks.remove playbooks.render '+
@@ -146,8 +146,10 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       }
       case 'fork':{
         const srcId=thread().thread_id;
-        const forked=store.forkConversation(srcId,{message_id:b.message_id||'',title:b.title||''},registry.list());
-        if(forked.attachmentIds.length) materials.cloneFor(srcId,forked.thread.thread_id,forked.attachmentIds);
+        const forked=store.forkConversation(srcId,{message_id:b.message_id||'',exclude_message:b.exclude_message===true,title:b.title||''},registry.list());
+        const extraAtts=Array.isArray(b.extra_attachments)?b.extra_attachments.filter(Boolean):[];
+        const cloneIds=[...new Set([...forked.attachmentIds,...extraAtts])];
+        if(cloneIds.length) materials.cloneFor(srcId,forked.thread.thread_id,cloneIds);
         store.updateStudioConfig({last_thread:forked.thread.thread_id});
         return broadcast(forked.thread.thread_id,forked.thread);
       }
@@ -190,6 +192,12 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'send':return s.send(id,{text:b.text,target:b.target,attachments:b.attachments,quotes:b.quotes,task_id:b.task_id,memo:b.memo,sync:b.sync,
         includeContext:b.includeContext,ignore_mention:b.ignore_mention,client_id:b.client_id});
       case 'stop':return s.stop(id,b.task_id);
+      case 'recall':return s.recall(id,b.message_id||'');
+      case 'message.edit':{
+        const updated=store.updateMemoMessage(thread().thread_id,b.message_id,b.text);
+        events.publish('external',id,{edited:updated.id});
+        return updated;
+      }
       case 'edit':return s.edit(id,b.follow_id,b);
       case 'resend':return s.resend(id,b.follow_id);
       case 'retry':return s.retry(id,b.task_id);

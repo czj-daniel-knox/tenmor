@@ -760,3 +760,91 @@ test('HUB-26: 零依赖 OOXML 解析器支持 .docx 标题/表格直读与 .xlsx
     { status: 403 },
   );
 });
+
+test('HUB-28: 正在进行的任务支持撤回重编并释放写锁，备忘支持原地编辑，历史消息编辑安全开分支不丢附件', async (t) => {
+  let startedResolve;
+  const started = new Promise((r) => { startedResolve = r; });
+  const { svc } = await bootService(t, async (ctx) => {
+    if (ctx.text.includes('挂起撤回任务')) {
+      startedResolve();
+      return new Promise((_, reject) => {
+        ctx.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    }
+    return { text: '收到并执行：' + ctx.text };
+  });
+
+  const ws = mkDir('hub-recall-');
+  fs.writeFileSync(path.join(ws, '需求说明.txt'), '原始附件内容', 'utf8');
+  const { thread_id: tid } = await svc.invoke('create', { title: '撤回与编辑测试', workspace: ws });
+  const att = await svc.invoke('attach', { id: tid, relative: '需求说明.txt' });
+
+  // 1. 先跑完一轮正常历史消息（带附件与引用）
+  const firstAck = await svc.invoke('send', {
+    id: tid,
+    text: '第一轮历史消息',
+    attachments: [att.id],
+    quotes: [{ author: '评审', excerpt: '请重点关注边界条件' }],
+  });
+  await svc.scheduler.settle(tid);
+  const firstUserMsg = svc.store.getMessages(tid).find((m) => m.sender === 'user' && m.run_id === firstAck.run_id);
+  assert.ok(firstUserMsg);
+
+  // 2. 备忘支持原地编辑且持久化
+  const memoMsg = await svc.invoke('send', { id: tid, text: '初始备忘', memo: true });
+  const editedMemo = await svc.invoke('message.edit', { id: tid, message_id: memoMsg.id, text: '更新后的备忘' });
+  assert.equal(editedMemo.summary, '更新后的备忘');
+  assert.ok(editedMemo.edited_at);
+  assert.equal(svc.store.getMessages(tid).find((m) => m.id === memoMsg.id).summary, '更新后的备忘');
+  // 非备忘普通消息禁止走原地覆盖接口
+  await assert.rejects(
+    svc.invoke('message.edit', { id: tid, message_id: firstUserMsg.id, text: '非法覆盖' }),
+    { status: 400 },
+  );
+
+  // 3. 发起一个正在执行中的任务，然后立即撤回重编
+  const runningAck = await svc.invoke('send', {
+    id: tid,
+    text: '挂起撤回任务：请生成季度分析',
+    attachments: [att.id],
+    quotes: [{ author: 'Codex', excerpt: '引用上下文段落' }],
+  });
+  await started;
+  const runningUserMsg = svc.store.getMessages(tid).find((m) => m.sender === 'user' && m.run_id === runningAck.run_id);
+  assert.ok(runningUserMsg);
+  assert.equal(svc.scheduler.busy(tid), true);
+
+  const recalled = await svc.invoke('recall', { id: tid, message_id: runningUserMsg.id });
+  assert.equal(recalled.ok, true);
+  assert.equal(recalled.recalled.text, '挂起撤回任务：请生成季度分析');
+  assert.equal(recalled.recalled.attachments.length, 1);
+  assert.equal(recalled.recalled.attachments[0].id, att.id);
+  assert.equal(recalled.recalled.quotes[0].excerpt, '引用上下文段落');
+  assert.equal(svc.scheduler.busy(tid), false);
+  assert.equal(svc.scheduler.resourceLocks.snapshot().length, 0);
+  assert.equal(svc.store.getThread(tid).status, 'idle');
+  assert.equal(svc.scheduler.getRun(tid, runningAck.run_id).status, 'withdrawn');
+  assert.equal(svc.store.getMessages(tid).some((m) => m.id === runningUserMsg.id), false);
+
+  // 空闲时再调用 recall 应返回 409
+  await assert.rejects(svc.invoke('recall', { id: tid, message_id: firstUserMsg.id }), { status: 409 });
+
+  // 4. 历史普通用户消息编辑：通过 exclude_message: true 安全开分支并克隆原附件，原历史完整无损
+  const forked = await svc.invoke('fork', {
+    id: tid,
+    message_id: firstUserMsg.id,
+    exclude_message: true,
+    extra_attachments: [att.id],
+  });
+  assert.equal(svc.store.getMessages(forked.thread_id).length, 0);
+  // 新分支能正常使用被克隆的原附件重发修改后的消息
+  const reAck = await svc.invoke('send', {
+    id: forked.thread_id,
+    text: '修改后的第一轮需求',
+    attachments: [att.id],
+  });
+  await svc.scheduler.settle(forked.thread_id);
+  assert.equal(svc.scheduler.getRun(forked.thread_id, reAck.run_id).status, 'completed');
+  // 原会话历史完好保留
+  assert.equal(svc.store.getMessages(tid).some((m) => m.id === firstUserMsg.id && m.summary === '第一轮历史消息'), true);
+});

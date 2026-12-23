@@ -498,6 +498,92 @@ try {
   await page.locator('[data-a="usage-tab"][data-v="quotas"]').click();
   await page.locator('.quota-card').first().waitFor();
   await shot(page, '12b-dark-usage-quotas');
+  await page.keyboard.press('Escape');
+
+  // 11. 验证消息间距不遮挡（对应图 1 反馈）、用户消息简洁「复制+编辑」（对应图 2 反馈）及运行中任务「撤回重编」
+  // 11a. 模拟连续两条带结构化「下一步」meta 的 Agent 回复，悬停第一条验证操作栏与下一条消息绝不重叠
+  env.store.appendMessage(env.id, {
+    sender: 'antigravity',
+    role: 'lead',
+    kind: 'answer',
+    display_name: 'Antigravity',
+    summary: '已完成第一阶段排查与交接准备。',
+    next_step: '等待用户确认修复 agent-collab 插件后直接派单',
+  });
+  env.store.appendMessage(env.id, {
+    sender: 'codex',
+    role: 'lead',
+    kind: 'answer',
+    display_name: 'Codex',
+    summary: '## 启动 Codex 6.3 Astra 执行报告润色与终审\n\n按用户确认执行方案 A：已通过原生通道完成复核。',
+  });
+  await page.reload();
+  await page.locator('.message').nth(2).waitFor();
+  // 滚到对话底部并悬停含 .msg-meta 的那条消息，测量其 footer 与下一条消息矩形绝不重叠
+  const metaMsg = page.locator('.message').filter({ has: page.locator('.msg-meta') }).last();
+  await metaMsg.scrollIntoViewIfNeeded();
+  await metaMsg.hover();
+  await page.waitForTimeout(200);
+  const overlapCheck = await page.evaluate(() => {
+    const msgs = [...document.querySelectorAll('#history .message')];
+    const results = [];
+    for (let i = 0; i < msgs.length - 1; i += 1) {
+      const foot = msgs[i].querySelector(':scope > footer');
+      if (!foot) continue;
+      const fr = foot.getBoundingClientRect();
+      const nr = msgs[i + 1].getBoundingClientRect();
+      results.push({ i, gap: Math.round(nr.top - fr.bottom) });
+    }
+    return results;
+  });
+  assert.ok(overlapCheck.length >= 2, '应检测到多条相邻消息间距');
+  for (const r of overlapCheck) {
+    assert.ok(r.gap >= 8, `消息 #${r.i} 操作栏与下一条消息间距过小或重叠: gap=${r.gap}px`);
+  }
+  await shot(page, '15-dark-message-spacing-no-overlap');
+
+  // 11b. 切回浅色模式，验证用户消息操作栏为「时间 + 复制 + 编辑」，并测试原地编辑展开
+  await env.invoke('config', { theme: 'light' });
+  await page.waitForTimeout(250);
+  const firstMine = page.locator('.message.mine').first();
+  await firstMine.scrollIntoViewIfNeeded();
+  const mineActionNames = await firstMine.locator(':scope > footer button[data-a]').evaluateAll((els) => els.map((e) => e.dataset.a));
+  assert.deepEqual(mineActionNames, ['copy', 'edit-msg'], '已完成的用户消息操作栏应只包含复制与编辑');
+  await shot(page, '16-light-user-message-copy-edit');
+
+  await firstMine.locator('[data-a="edit-msg"]').click();
+  await page.locator('#msg-edit-input').waitFor();
+  await shot(page, '16b-light-user-message-editing');
+  await page.locator('[data-a="edit-msg-cancel"]').click();
+  await page.locator('#msg-edit-input').waitFor({ state: 'detached' });
+
+  // 11c. 发送一条正在执行中的慢任务，验证用户气泡下方出现「撤回重编」，点击后停止任务并回填原文到输入框
+  const origExec = env.scheduler.execute;
+  let releaseHold;
+  env.scheduler.execute = async (ctx) => {
+    if (ctx.text.includes('正在进行中的撤回演示任务')) {
+      return new Promise((_, reject) => {
+        releaseHold = () => reject(new Error('manual'));
+        ctx.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    }
+    return origExec(ctx);
+  };
+  await page.fill('#composer', '正在进行中的撤回演示任务：请帮我重新梳理周报大纲');
+  await page.press('#composer', 'Enter');
+  const recallBtn = page.locator('.message.mine.running-mine [data-a="recall-edit"]');
+  await recallBtn.waitFor({ timeout: 5000 });
+  await page.locator('.message.mine.running-mine').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  await shot(page, '17-running-task-recall-edit');
+
+  await recallBtn.click();
+  await recallBtn.waitFor({ state: 'detached', timeout: 5000 });
+  await page.waitForFunction(() => document.querySelector('#composer')?.value?.includes('正在进行中的撤回演示任务'));
+  assert.equal(await page.inputValue('#composer'), '正在进行中的撤回演示任务：请帮我重新梳理周报大纲');
+  assert.equal(env.scheduler.busy(env.id), false);
+  env.scheduler.execute = origExec;
+  if (releaseHold) releaseHold = null;
 
   assert.deepEqual(pageErrors, [], `存在未捕获页面错误: ${pageErrors.join('; ')}`);
   assert.deepEqual(consoleErrors, [], `存在控制台错误: ${consoleErrors.join('; ')}`);
