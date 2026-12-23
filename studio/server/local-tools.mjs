@@ -82,11 +82,15 @@ function detectKnownLocalApps() {
   const pf = process.env.ProgramFiles || 'C:\\Program Files';
   const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
 
+  // VS Code 安装程序默认仅把 bin/code.cmd 写入 PATH，其上级目录即真实 Code.exe（绝不直接执行 .cmd 脚本）
+  const codeCmd = findOnPath(['code.cmd']);
+  const codeFromBin = codeCmd ? path.resolve(path.dirname(codeCmd), '..', 'Code.exe') : '';
   const vscodeExe = firstExisting([
     path.join(localApp, 'Programs', 'Microsoft VS Code', 'Code.exe'),
     path.join(pf, 'Microsoft VS Code', 'Code.exe'),
     path.join(pf86, 'Microsoft VS Code', 'Code.exe'),
     findOnPath(['Code.exe']),
+    codeFromBin,
   ]);
 
   const wordExe = firstExisting([
