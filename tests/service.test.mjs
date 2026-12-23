@@ -80,3 +80,14 @@ test('通过同一服务动态查询成员和派单，MCP 必须显式指定本�
   await service.scheduler.settle(id);
   assert.equal((await api('room',{id})).runs[0].tasks[0].member_id,data.participants[1].id);
 });
+test('桌面端版本校验动态读取 package.json 且与 shared/version.mjs 及 csproj 保持一致',()=>{
+  const root=path.resolve(import.meta.dirname,'..');
+  const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+  const verFile=fs.readFileSync(path.join(root,'shared/version.mjs'),'utf8');
+  const csproj=fs.readFileSync(path.join(root,'app/Desktop/AgentCollab.csproj'),'utf8');
+  const serviceCs=fs.readFileSync(path.join(root,'app/Desktop/Service.cs'),'utf8');
+  assert.match(verFile,new RegExp(`APP_VERSION\\s*=\\s*['"]${pkg.version.replaceAll('.','\\.')}['"]`));
+  assert.match(csproj,new RegExp(`<Version>${pkg.version.replaceAll('.','\\.')}</Version>`));
+  assert.match(serviceCs,/package\.json/);
+  assert.doesNotMatch(serviceCs,/info\.version\s*!=\s*"\d+\.\d+\.\d+"/);
+});

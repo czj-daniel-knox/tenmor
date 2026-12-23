@@ -7,13 +7,28 @@ namespace AgentCollab;
 internal record Connection(int pid,string url,string token,string version);
 internal static class Service {
     static string runtime=Path.Combine(Program.Root,"runtime","service.json");
+    static string packageFile=Path.Combine(Program.Root,"package.json");
     static readonly HttpClient http = new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){Timeout=TimeSpan.FromMilliseconds(1200)};
+    static string? ExpectedVersion() {
+        try {
+            if(!File.Exists(packageFile)) return null;
+            using var doc=JsonDocument.Parse(File.ReadAllText(packageFile));
+            if(doc.RootElement.TryGetProperty("version",out var prop)&&prop.ValueKind==JsonValueKind.String) {
+                var v=prop.GetString()?.Trim();
+                if(!string.IsNullOrEmpty(v)) return v;
+            }
+        } catch {}
+        return null;
+    }
     public static async Task<Connection?> Ping() {
         try {
             var info=JsonSerializer.Deserialize<Connection>(await File.ReadAllTextAsync(runtime));
-            if(info==null||info.version!="3.0.0"||!Regex.IsMatch(info.url,@"\Ahttp://127\.0\.0\.1:\d{1,5}\z")||!Regex.IsMatch(info.token,@"\A[a-f0-9]{64}\z"))return null;
+            var expected=ExpectedVersion();
+            var versionOk=expected!=null?info?.version==expected:!string.IsNullOrWhiteSpace(info?.version)&&Regex.IsMatch(info.version,@"\A\d+\.\d+\.\d+(?:[-+][\w.-]+)?\z");
+            if(info==null||!versionOk||!Regex.IsMatch(info.url,@"\Ahttp://127\.0\.0\.1:\d{1,5}\z")||!Regex.IsMatch(info.token,@"\A[a-f0-9]{64}\z"))return null;
             using var health=JsonDocument.Parse(await http.GetStringAsync(info.url+"/api/health"));
-            if(health.RootElement.GetProperty("app").GetString()!="AgentCollab"||health.RootElement.GetProperty("pid").GetInt32()!=info.pid)return null;
+            var healthVersion=health.RootElement.TryGetProperty("version",out var vp)&&vp.ValueKind==JsonValueKind.String?vp.GetString():null;
+            if(health.RootElement.GetProperty("app").GetString()!="AgentCollab"||health.RootElement.GetProperty("pid").GetInt32()!=info.pid||healthVersion!=info.version)return null;
             using var req=new HttpRequestMessage(HttpMethod.Post,info.url+"/api/ping");
             req.Headers.Authorization=new("Bearer",info.token);
             using var pong=await http.SendAsync(req);
