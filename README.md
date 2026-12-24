@@ -236,10 +236,10 @@ tenmor/
 
 ### 方式一：Windows 一键安装包（推荐，免编译）
 
-1. 前往 [GitHub Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 **`Tenmor-v3.1.0-win-x64.zip`**；
+1. 前往 [GitHub Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 **`Tenmor-v3.2.0-win-x64.zip`**；
 2. *可选校验*：核对同页 `SHA256SUMS.txt`：
    ```powershell
-   Get-FileHash .\Tenmor-v3.1.0-win-x64.zip -Algorithm SHA256
+   Get-FileHash .\Tenmor-v3.2.0-win-x64.zip -Algorithm SHA256
    ```
 3. 解压到本地目录，双击 **`Install.cmd`**：
    - 自动检测 Node.js 22+ 与 .NET 8 Windows Desktop Runtime（缺失时支持 `winget` 一键补齐）；

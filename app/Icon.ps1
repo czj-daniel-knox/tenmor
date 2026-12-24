@@ -22,17 +22,31 @@ try{
    $bytes=$ms.ToArray()
    $frames+=@([pscustomobject]@{Size=$size%256;Bytes=$bytes})
    if($size -eq 128){
-     foreach($name in 'shared\ui\brand-icon.png','plugin\assets\logo.png','studio\web\favicon.png'){
-       [IO.File]::WriteAllBytes((Join-Path $root $name),$bytes)
-     }
+     [IO.File]::WriteAllBytes((Join-Path $root 'studio\web\favicon.png'),$bytes)
      $encoded=[Convert]::ToBase64String($bytes)
      $svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><image width="128" height="128" href="data:image/png;base64,'+$encoded+'"/></svg>'
      foreach($name in 'plugin\assets\logo.svg','studio\web\favicon.svg'){
        [IO.File]::WriteAllText((Join-Path $root $name),$svg,[Text.UTF8Encoding]::new($false))
      }
    }
+   if($size -eq 256){
+     [IO.File]::WriteAllBytes((Join-Path $root 'plugin\assets\logo.png'),$bytes)
+   }
   }finally{$g.Dispose();$bitmap.Dispose();$ms.Dispose()}
  }
+ $hiBmp=[Drawing.Bitmap]::new(512,512,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+ $hiG=[Drawing.Graphics]::FromImage($hiBmp)
+ $hiMs=[IO.MemoryStream]::new()
+ try{
+  $hiG.Clear([Drawing.Color]::Transparent)
+  $hiG.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::HighQuality
+  $hiG.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $hiG.CompositingQuality=[Drawing.Drawing2D.CompositingQuality]::HighQuality
+  $hiG.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+  $hiG.DrawImage($img,0,0,512,512)
+  $hiBmp.Save($hiMs,[Drawing.Imaging.ImageFormat]::Png)
+  [IO.File]::WriteAllBytes((Join-Path $root 'shared\ui\brand-icon.png'),$hiMs.ToArray())
+ }finally{$hiG.Dispose();$hiBmp.Dispose();$hiMs.Dispose()}
 }finally{$img.Dispose()}
 $dst=[IO.BinaryWriter]::new([IO.File]::Create($ico))
 try{

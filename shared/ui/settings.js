@@ -213,7 +213,7 @@ function content(s,k) {
  }).join(''));
  case 'storage':return groupCard((s.storage||[]).map(x=>setting(({data:'设置、会话与活动',cache:'浏览器与构建缓存',logs:'运行日志',backups:'迁移备份'})[x.key],x.folder,B('open-storage','FolderOpen','打开目录',x.key,'compact',bytes(x.bytes)))).join('')||'<div class="setting"><span class="hint">统计中…</span></div>');
  case 'keys':return groupCard([['新建会话','Ctrl + N'],['搜索会话','Ctrl + K'],['选择模型与推理强度','Ctrl + Shift + M'],['设置','Ctrl + ,'],['切换导航栏','Ctrl + B'],['切换活动栏','Ctrl + Shift + A'],['发送',cfg.enter_send?'Enter':'Ctrl + Enter'],['换行','Shift + Enter'],['选择成员','@'],['关闭浮层','Esc']].map(([n,k])=>setting(n,'','<kbd>'+h(k)+'</kbd>')).join(''));
- case 'about':return `<div class="about">${logo(64)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>3.1.0 · Windows x64</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
+ case 'about':return `<div class="about">${logo(64)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>3.2.0 · Windows x64</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
  }
 }
 export function preferences(s,key) {
