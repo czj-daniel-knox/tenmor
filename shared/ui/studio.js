@@ -7,6 +7,7 @@ import {mountDialogs} from './dialogs.js';
 import {mountActions} from './actions.js';
 import {mountOutline} from './outline.js';
 import {mountSelection} from './selection.js';
+import {mountTooltips} from './tooltip.js';
 import {followItem,inlineApprovalCard,floatingApprovalDock} from './panels.js';
 
 const pref='collab2.';
@@ -28,7 +29,7 @@ function save(key,value) {
 export async function mount(bridge) {
  const dark=matchMedia('(prefers-color-scheme: dark)');
  const s={...bridge,saved,save,online:true,room:null,threads:[],connections:[],usage:[],pending:[],workspaces:[],projects:[],watches:[],attention:new Set(),closed:new Set(),
-   navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',lastPanel:'activity',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],annDraft:null,projectRules:null,reviewTarget:'',activeWorktree:'',activeRoot:'',
+   navOpen:!bridge.plugin&&innerWidth>=980&&saved('nav',true),panel:'',lastPanel:'activity',taskId:'',runFilter:'',personFilter:'',statusFilter:'',extra:[],taskFiles:[],annDraft:null,projectRules:null,reviewTarget:'',activeWorktree:'',activeRoot:'',diffFilesCollapsed:false,ctxEditKey:'',
    viewer:null,viewerTabs:[],viewerTabId:'',sideChat:null,sideAsking:false,allowedExternalFiles:new Set(),allowedExternalDirs:new Set(),inlineApprovalIdx:0,dismissedDock:new Set(),
    memo:false,files:[],quotes:[],editingMsgId:'',modal:'',menu:'',pinnedScroll:true,lastId:'',config:{},requesting:false,
    get id(){return this.room?.thread.thread_id||'';},get thread(){return this.room?.thread;},
@@ -48,7 +49,7 @@ export async function mount(bridge) {
  $('#app').innerHTML=`<div id="workspace" class="${bridge.plugin?'embed':''}">
    <aside id="nav"></aside><div class="grip" data-grip="left"></div>
    <main id="center"><header id="header"></header><div id="feed" class="scroll"><div id="history"></div></div>
-   <div id="bottom"><button id="to-bottom" ${act('end')} title="回到底部">${I('ArrowDown',16)}</button><div class="greeting">${logo(168)}${greetingLockup}</div>
+   <div id="bottom"><button id="to-bottom" ${act('end')} data-tip="回到底部">${I('ArrowDown',15)}</button><div class="greeting"><div class="brand-stage">${logo(116)}</div>${greetingLockup}</div>
     <div id="inline-approval"></div><div id="pending"></div><div id="composer-meta"><button type="button" ${act('workspace-menu')} class="workspace-pill workspace-name"></button></div><div id="composer-wrap">
      <div id="quote-chips"></div><div id="attachments"></div><textarea id="composer" rows="2" placeholder="描述任务，输入 @ 提及成员…" aria-label="群聊消息"></textarea>
      <div id="toolbar"></div>
@@ -105,9 +106,9 @@ export async function mount(bridge) {
   shell.classList.toggle('has-nav',s.navOpen);
   shell.classList.toggle('has-panel',!!s.panel);
   shell.classList.toggle('blank',!s.messages.length&&!s.runs.some(r=>r.status!=='withdrawn'));
-  shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',236)),Math.max(204,innerWidth*.28))+'px');
-  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(236,innerWidth*.22)+420:360));
-  const preferredRight=s.wbWide&&(s.panel==='files'||s.panel==='viewer')?Math.min(720,maxRight):saved('right',384);
+  shell.style.setProperty('--nav',Math.min(Math.max(204,saved('left',226)),Math.max(204,innerWidth*.26))+'px');
+  const maxRight=Math.max(300,innerWidth-(s.navOpen&&!narrow?Math.max(226,innerWidth*.2)+400:360));
+  const preferredRight=s.wbWide&&(s.panel==='files'||s.panel==='viewer'||s.panel==='diff')?Math.min(700,maxRight):saved('right',364);
   const rightW=Math.min(Math.max(310,preferredRight),maxRight);
   shell.style.setProperty('--right',rightW+'px');
   const dock=$('#approval-dock');
@@ -145,7 +146,7 @@ export async function mount(bridge) {
    s.drawApprovals();
    const unassigned=isUnassigned(s,s.thread);
    const wsBtn=$('.workspace-name');
-   if(wsBtn) wsBtn.title=unassigned?'无项目归属 · 默认工作区：'+(s.thread?.workspace||s.config.app_workspace||s.config.default_workspace):(s.thread?.workspace||s.config.default_workspace||'');
+   if(wsBtn){wsBtn.removeAttribute('title');wsBtn.dataset.tip=unassigned?'无项目归属 · 默认工作区：'+(s.thread?.workspace||s.config.app_workspace||s.config.default_workspace):(s.thread?.workspace||s.config.default_workspace||'');}
    replace('.workspace-name',I(unassigned?'Inbox':'Folder',15)+'<span class="clip">'+h(workspaceLabel(s,s.thread))+'</span>'+I('ChevronDown',13));
    replace('#caption',!s.online?'正在重新连接…':s.memo?'备忘仅保存在当前会话':routeWarning(s,tag)?routeWarning(s,tag):tag?.kind==='api'?'将发给 '+h(tag.name)+' · 仅发送本条正文与所选附件':
     pending?'下一轮主 Agent · '+h(s.members.find(p=>p.id===pending)?.name):s.busy?'可继续发送补充要求，送达状态见活动':who?`<button ${act('members')}>由 ${h(who.name)} 主持${I('ChevronDown',11)}</button>`:'选择工作项目后即可开始');
@@ -202,7 +203,7 @@ export async function mount(bridge) {
    s.extra=[];
    s.clearSelectionUi?.();
    if(s.id){const a=s.readAnchor();if(a)positions.set(s.id,a);else positions.delete(s.id);}
-   s.room=room;s.editingMsgId='';s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.workbench=null;s.wbAnnDraft={};s.wbWide=false;s.wbSheetIdx=0;s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.viewer=null;s.viewerTabs=[];s.viewerTabId='';s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
+   s.room=room;s.editingMsgId='';s.runFilter='';s.personFilter='';s.statusFilter='';s.taskId='';s.expanded=false;s.detail=null;s.diff=null;s.taskFiles=[];s.workbench=null;s.wbAnnDraft={};s.wbWide=false;s.wbSheetIdx=0;s.annDraft=null;s.projectRules=null;s.activeWorktree='';s.activeRoot='';s.reviewTarget='';s.diffFilesCollapsed=false;s.ctxEditKey='';s.viewer=null;s.viewerTabs=[];s.viewerTabId='';s.sideChat=null;s.sideAsking=false;s.inlineApprovalIdx=0;
    if(s.panel==='viewer') s.panel=s.lastPanel||'';
    if(s.small) {s.panel='';s.navOpen=false;}
    if(room?.busy&&s.config.show_activity&&innerWidth>=1080&&!s.plugin&&!saved('hidePanel',false))s.panel='activity';
@@ -268,7 +269,7 @@ export async function mount(bridge) {
    if(data.session&&data.session!==s.id)await s.open(data.session).catch(s.fail);
    if(data.settings)s.prefs(data.settings);
  };
- mountPanels(s);mountDialogs(s);mountActions(s);mountOutline(s);mountSelection(s);
+ mountPanels(s);mountDialogs(s);mountActions(s);mountOutline(s);mountSelection(s);mountTooltips(s);
  function update({type,id,data:d}) {
    if(type==='reset'){s.reload().catch(s.fail);return;}
    if(type==='connections') {s.connections=d.connections;s.compose();if(s.modal==='prefs'&&s.prefKey==='connections')s.prefs(s.prefKey);return;}
@@ -276,7 +277,7 @@ export async function mount(bridge) {
    if(type==='watches'){s.watches=d.watches;if(s.panel==='activity')s.drawPanel();return;}
    if(type==='projects'){s.projects=d.projects||[];s.drawNav();return;}
    if(type==='tools'){s.localTools=d.localTools;if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');return;}
-   if(type==='playbooks'){s.playbooks=d.playbooks||[];return;}
+   if(type==='playbooks'){s.playbooks=d.playbooks||[];if(s.modal==='prefs'&&s.prefKey==='playbooks')s.prefs('playbooks');return;}
    if(type==='thread'){s.refreshThreads(d.thread);return;}
    if(type==='external'){
      if(id!==s.id&&!s.threads.some(t=>t.thread_id===id))s.reload().catch(s.fail);
@@ -334,7 +335,15 @@ export async function mount(bridge) {
    if(type==='context'&&s.room&&id===s.id)s.mergeContext(d.context);
  }
  dark.addEventListener('change',s.applyTheme);
- let resize;
+ let resize,lastFocusRefresh=0;
+ window.addEventListener('focus',()=>{
+   const now=Date.now();
+   if(!s.id||!s.panel||now-lastFocusRefresh<2500)return;
+   lastFocusRefresh=now;
+   if(s.panel==='diff'&&!s.diffPending)s.loadDiff(s.diff?.selected_file||'').catch(()=>{});
+   if(s.panel==='files'&&!s.workbench?.preview&&!s.workbench?.loading)s.loadWorkbench().catch(()=>{});
+   if(s.panel==='context'&&!s.ctxEditKey)s.loadRules().catch(()=>{});
+ });
  window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=>{
     if(s.small)s.navOpen=false;
     if(innerWidth<1040&&s.panel&&!s.plugin)s.navOpen=false;

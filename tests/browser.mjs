@@ -53,13 +53,13 @@ async function validate() {
    await page.locator('[data-a="rename-member"]').last().click();
    await page.fill('#rename','小蓝');await page.press('#rename','Enter');await see(page,'小蓝');
    await page.locator('[data-a="member-model"]').last().click();
-   await page.locator('.model-pop').waitFor();
-   assert.equal(await page.locator('.effort-pop,.scale').count(),0);
-   assert.equal(await page.locator('.popover').getByText('引擎默认').count(),0);
-   await page.locator('.model-item').first().hover();
    await page.locator('.effort-pop').waitFor();
-   assert.equal(await page.locator('.scale').count(),0);
    assert.equal(await page.locator('.effort-pop').getByText('引擎默认').count(),0);
+   await page.locator('.effort-pop [data-a="model-open-list"]').click();
+   await page.locator('.model-pop').waitFor();
+   assert.equal(await page.locator('.model-pop').getByText('引擎默认').count(),0);
+   await page.locator('.model-item').first().click();
+   await page.locator('.effort-pop').waitFor();
    await screen(page,'models');
    await page.locator('.effort-pop [data-a="level"][data-v="medium"]').click();
    await page.locator('.member-model').last().filter({hasText:'Medium'}).waitFor();

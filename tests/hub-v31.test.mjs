@@ -241,11 +241,25 @@ test('HUB-05: 产物托管快照回滚、多模态批注锚点、素材清单、
   assert.equal(cfg.rules.find((r) => r.id === 'word').preferredAppId, 'word');
   assert.throws(() => toolsStore.saveConfig({ addApp: { name: 'bad', executable: 'C:\\Windows\\System32\\cmd.exe' } }), /Shell/);
 
-  // 5. 协作剧本与长日志游标分页
+  // 5. 协作剧本（含内置剧本删除、编辑覆写与恢复默认）与长日志游标分页
   const pbs = await svc.invoke('playbooks.list');
   assert.ok(pbs.length >= 4);
   const rendered = await svc.invoke('playbooks.render', { playbook_id: 'builtin-media-video', topic: '产品发布短片' });
   assert.match(rendered.text, /产品发布短片/);
+  // 内置剧本允许删除与一键恢复
+  const afterDel = await svc.invoke('playbooks.remove', { playbook_id: 'builtin-media-video' });
+  assert.equal(afterDel.items.some((x) => x.id === 'builtin-media-video'), false);
+  const afterEdit = await svc.invoke('playbooks.save', {
+    id: 'builtin-doc-polish',
+    name: '定制文档汇报',
+    category: 'document',
+    description: '已覆写内置剧本',
+    steps: [{ title: '撰写正文', role: '主控', instruction: '完成汇报初稿', expected_artifact: 'report.md', verify_mode: 'human' }],
+  });
+  assert.equal(afterEdit.modified, true);
+  const afterRestore = await svc.invoke('playbooks.restore');
+  assert.equal(afterRestore.items.some((x) => x.id === 'builtin-media-video'), true);
+  assert.equal(afterRestore.items.find((x) => x.id === 'builtin-doc-polish')?.name, '专业文档起草与精修');
 
   const firstRun = svc.scheduler.runs(room.thread_id)[0];
   const taskId = firstRun.tasks[0].id;

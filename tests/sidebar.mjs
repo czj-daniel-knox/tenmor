@@ -67,6 +67,7 @@ try {
  await click(pane,'members');await click(pane,'add-member');
  await pane.locator('[data-a=join][data-v=codex]').click();await pane.getByText('Codex 2',{exact:true}).waitFor();
  await pane.locator('[data-a=member-model]').last().click();
+ await pane.locator('[data-a=model-open-list]').click();
  await pane.locator('[data-a=model-item]').last().click();
  assert.equal(await pane.locator('.scale').count(),0);
  assert.equal(await pane.locator('.popover').getByText('引擎默认').count(),0);

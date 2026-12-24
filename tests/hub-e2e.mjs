@@ -466,8 +466,8 @@ try {
   await click(page, 'settings');
   await click(page, 'prefs-tools');
   await page.locator('.tool-rule-row').first().waitFor();
-  const mdTexRuleVal = await page.locator('select[data-tool-rule="markdown_tex"]').inputValue();
-  const wordRuleVal = await page.locator('select[data-tool-rule="word"]').inputValue();
+  const mdTexRuleVal = await page.locator('[data-tool-rule="markdown_tex"]').getAttribute('data-value');
+  const wordRuleVal = await page.locator('[data-tool-rule="word"]').getAttribute('data-value');
   assert.equal(mdTexRuleVal, 'vscode');
   assert.equal(wordRuleVal, 'word');
   await shot(page, '09-settings-local-tools');
@@ -584,6 +584,144 @@ try {
   assert.equal(env.scheduler.busy(env.id), false);
   env.scheduler.execute = origExec;
   if (releaseHold) releaseHold = null;
+
+  // 12. 验收 v3.2 UI/UX 六大视觉与交互升级（深色主题全套审片）
+  await env.invoke('config', { theme: 'dark' });
+  await page.waitForTimeout(250);
+
+  // 12a. 空白欢迎页（高清 512px 图标 + 光学对齐竖线 + 流光扫光与两旁星芒闪烁）
+  await page.locator('#composer-meta .workspace-pill').click();
+  await click(page, 'assign-unassigned');
+  await page.locator('.greeting-lockup').waitFor();
+  await page.waitForTimeout(200);
+  const iconRes = await page.locator('.greeting .brand').evaluate((img) => ({ w: img.naturalWidth, h: img.naturalHeight }));
+  assert.ok(iconRes.w >= 512 && iconRes.h >= 512, `品牌图标分辨率不足: ${iconRes.w}x${iconRes.h}`);
+  await shot(page, '20-dark-welcome-hero');
+
+  // 12b. 录屏同款单卡片翻转模型与推理强度选择器（直出滑块 → 调强度 → 点模型名原地翻列表 → 选模型切回滑块）
+  await page.locator('[data-a="model"]').click();
+  await page.locator('.effort-pop .effort-pill-track').waitFor();
+  assert.equal(await page.locator('.model-pop').count(), 0, '点底栏按钮应直接展开推理强度滑动器而非双弹窗');
+  const dots = page.locator('.effort-pop .effort-dot-btn');
+  assert.ok((await dots.count()) >= 2, '滑动器应渲染多个强度圆点');
+  await dots.nth(1).click();
+  await page.waitForTimeout(180);
+  await shot(page, '18-dark-effort-slider');
+  await page.locator('.effort-pop [data-a="effort-max"]').click();
+  await page.waitForTimeout(200);
+  assert.ok(await page.locator('.effort-pop.is-ultra').isVisible(), '点击 ∞ 应切入最高档星空样式');
+  await shot(page, '18b-dark-effort-ultra');
+  // 点击顶部模型名原地切换为模型列表，再点选另一个模型原地切回其滑块
+  await page.locator('.effort-pop [data-a="model-open-list"]').click();
+  await page.locator('.model-pop .model-item').first().waitFor();
+  await shot(page, '18c-dark-model-list');
+  await page.locator('.model-pop .model-item').nth(1).click();
+  await page.locator('.effort-pop .effort-pill-track').waitFor();
+  await page.keyboard.press('Escape');
+
+  // 12c. 环形额度统计（自动刷新无手动刷新图标 + 对称无大留白 + 悬停显示完整窗口名称）
+  await click(page, 'usage');
+  await page.locator('.quota-donut').first().waitFor();
+  assert.equal(await page.locator('.modal.usage [data-a="reload-usage"]').count(), 0, '额度弹窗不应存在手动刷新按钮');
+  const firstRing = page.locator('.quota-ring-item').first();
+  await firstRing.hover();
+  await page.locator('#tooltip-layer .tm-tip').waitFor({ timeout: 2500 });
+  assert.match(await page.locator('#tooltip-layer .tm-tip').textContent(), /5 小时窗口|每周窗口|窗口/);
+  await shot(page, '19-dark-usage-rings-hover');
+  await page.locator('[data-a="usage-tab"][data-v="ledger"]').click();
+  await page.locator('.ledger-kpis').waitFor();
+  await shot(page, '19b-dark-usage-ledger-compact');
+  await page.keyboard.press('Escape');
+
+  // 12d. 左侧会话行 Antigravity 同款悬停预览卡 + 自定义 Tooltip 彻底替代原生 title
+  const navConv = page.locator('#nav .nav-row .conversation').first();
+  await navConv.hover();
+  await page.locator('#tooltip-layer .tm-thread-card').waitFor({ timeout: 2500 });
+  await shot(page, '21-dark-thread-hover-card');
+  const moreBtn = page.locator('#nav .nav-row [data-a="thread-menu"]').first();
+  await moreBtn.hover();
+  await page.locator('#tooltip-layer .tm-tip').waitFor({ timeout: 2500 });
+  assert.equal(await moreBtn.getAttribute('title'), null, '按钮不应残留原生 title 属性');
+  assert.match(await page.locator('#tooltip-layer .tm-tip').textContent(), /会话操作/);
+  await page.mouse.move(720, 460);
+  await page.waitForTimeout(150);
+
+  // 12e. 自定义协作剧本：新建 → 保存 → 验证内置剧本也可删除 → 设置中管理剧本与恢复默认
+  await click(page, 'playbooks');
+  await page.locator('[data-a="pb-new"]').click();
+  await page.locator('#pb-ed-name').waitFor();
+  await page.fill('#pb-ed-name', '产品发版全流程剧本');
+  await page.fill('#pb-ed-desc', '用于版本发布前的代码核验、文档更新与视觉走查');
+  await shot(page, '22-dark-custom-playbook-editor');
+  await page.locator('[data-a="pb-save"]').click();
+  await page.locator('.pb-card').filter({ hasText: '产品发版全流程剧本' }).waitFor();
+  assert.equal(await page.locator('.pb-card').filter({ hasText: '产品发版全流程剧本' }).locator('[data-a="pb-edit"]').count(), 1);
+  await shot(page, '22b-dark-custom-playbook-saved');
+  await page.keyboard.press('Escape');
+
+  // 12f. 紧凑二级悬浮权限菜单（一级三档 + 双模式胶囊 + 悬浮成员弹出二级权限）
+  await click(page, 'permission');
+  await page.locator('.popover.permission').waitFor();
+  assert.equal(await page.locator('.popover.permission select').count(), 0, '权限菜单不应残留原生 select');
+  await page.locator('.perm-member-row').first().hover();
+  await page.locator('.perm-sub-pop').waitFor();
+  await page.waitForTimeout(150);
+  await shot(page, '23-dark-permission-submenu');
+  await page.keyboard.press('Escape');
+
+  // 12g. 切回主项目会话，验收重构后的「变更 Diff」满高代码区、「上下文」阅读卡片流、「侧边聊天」
+  await page.locator('#nav .nav-row .conversation').last().click();
+  await page.waitForTimeout(250);
+  // 写入测试变更以便展示真实 Diff 布局（文件列表限高 + 下方满高代码区）
+  fs.writeFileSync(path.join(ws, 'src', 'session.ts'), '// session v2\nexport const ok = true;\nexport function refreshToken(token: string) {\n  if (!token) throw new Error("missing");\n  return token.trim();\n}\n');
+  await page.locator('#header [data-a="diff"]').click();
+  await page.locator('.diff-panel .diff-view').waitFor();
+  assert.equal(await page.locator('.diff-panel select').count(), 0, '变更面板不应残留原生 select');
+  const diffHeights = await page.evaluate(() => {
+    const p = document.querySelector('.diff-panel')?.getBoundingClientRect();
+    const v = document.querySelector('.diff-view')?.getBoundingClientRect();
+    return { panelH: p?.height || 0, viewH: v?.height || 0 };
+  });
+  assert.ok(diffHeights.viewH >= diffHeights.panelH * 0.5, `Diff 代码区占比过小: ${JSON.stringify(diffHeights)}`);
+  await shot(page, '24-dark-diff-layout');
+
+  // 12h. 上下文阅读优先卡片流（编辑核心目标与已确认决定后渲染为通透卡片）
+  await page.locator('.panel-head [data-a="tab"][data-v="context"]').click();
+  await page.locator('.ctx-panel').waitFor();
+  assert.equal(await page.locator('.ctx-panel textarea').count(), 0, '默认阅读态不应出现满屏空 textarea 墙');
+  await page.locator('.ctx-add-chip[data-v="goal"]').click();
+  await page.locator('[data-ctx-field="goal"]').fill('完成榫合 Tenmor v3.2 消费级视觉与体验重构，消除新手软件感与 AI 味冗余文案。');
+  await page.locator('[data-a="ctx-save-field"][data-v="goal"]').click();
+  await page.locator('.ctx-card-text').filter({ hasText: '完成榫合 Tenmor v3.2' }).waitFor();
+  await page.locator('.ctx-add-chip[data-v="decisions"]').click();
+  await page.locator('[data-ctx-field="decisions"]').fill('采用 Codex 同款肥厚胶囊滑动器\n权限菜单改为紧凑二级悬浮菜单\nDiff 面板文件列表限高折叠');
+  await page.locator('[data-a="ctx-save-field"][data-v="decisions"]').click();
+  await page.locator('.ctx-card-list').waitFor();
+  await shot(page, '25-dark-context-cards');
+
+  // 12i. 侧边聊天（对齐图 11 ChatGPT / Codex 极简居中空态 + 底部集成成员切换）
+  await page.locator('.panel-head [data-a="tab"][data-v="side"]').click();
+  await page.locator('.side-empty').waitFor();
+  assert.equal(await page.locator('#inspect select').count(), 0, '侧边聊天不应残留原生 select');
+  assert.ok(await page.locator('.side-member-btn').isVisible(), '成员选择器应在底部输入卡右下角');
+  await shot(page, '26-dark-side-chat');
+
+  // 12j. 设置 → 协作剧本（任意删除内置剧本 + 恢复默认）& 设置 → 通用（分组卡片化无冗长废话）
+  await click(page, 'settings');
+  await click(page, 'prefs-playbooks');
+  await page.locator('.modal .pb-card').first().waitFor();
+  const beforeCount = await page.locator('.modal .pb-card').count();
+  await page.locator('.modal .pb-card [data-a="pb-del"]').first().click();
+  await page.waitForFunction((n) => document.querySelectorAll('.modal .pb-card').length === n - 1, beforeCount);
+  await shot(page, '27-dark-settings-playbooks');
+  await page.locator('.modal [data-a="pb-restore"]').click();
+  await page.waitForFunction((n) => document.querySelectorAll('.modal .pb-card').length >= n, beforeCount);
+  await env.invoke('config', { theme: 'light' });
+  await page.waitForTimeout(250);
+  await click(page, 'prefs-general');
+  await page.locator('.settings-group').first().waitFor();
+  await shot(page, '28-light-settings-general');
+  await page.keyboard.press('Escape');
 
   assert.deepEqual(pageErrors, [], `存在未捕获页面错误: ${pageErrors.join('; ')}`);
   assert.deepEqual(consoleErrors, [], `存在控制台错误: ${consoleErrors.join('; ')}`);

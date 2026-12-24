@@ -5,11 +5,10 @@
 .avatar.installed .for-dark,[data-theme=dark] .avatar.installed .for-light{display:none}
 [data-theme=dark] .avatar.installed .for-dark{display:block}
 .avatar.installed.codex img{width:92%;height:92%}
-.people{gap:8px}
-.popover.permission,.popover.strategy-menu{width:min(368px,calc(100vw - 16px));max-height:min(640px,calc(100dvh - 20px));padding:7px}
-.permission-row,.strategy-menu .row{line-height:1.45;align-items:center;min-height:46px}
-.permission-row b{font-weight:500}
-.capability{display:flex;align-items:flex-start;gap:10px;padding:7px 10px;font-size:13px;overflow-wrap:anywhere}
+.people{gap:0}
+.popover.strategy-menu{width:min(196px,calc(100vw - 16px));padding:5px}
+.strategy-menu .row{line-height:1.4;align-items:center;min-height:30px}
+.capability{display:flex;align-items:center;gap:7px;padding:5px 7px;font-size:12.5px;overflow-wrap:anywhere}
 .cap-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .capability b{font-weight:500}
 .member-perm-select{height:26px;max-width:162px;border-radius:7px;border:1px solid var(--border);background:var(--tone);color:var(--ink);font-size:11.5px;padding:0 6px;outline:none;cursor:pointer}

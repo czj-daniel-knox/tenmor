@@ -1,4 +1,4 @@
-import { act, B, I, h, bytes, prose, highlightCode, empty, shortTime } from './kit.js';
+import { act, B, I, h, bytes, prose, highlightCode, empty, shortTime, avatar } from './kit.js';
 
 const KIND_META = {
   all: ['全部', 'LayoutGrid'],
@@ -196,12 +196,11 @@ function renderAnnotationAnchorForm(s, preview, draft, regionCount = 0) {
     anchorControls = `<div class="wb-anchor-row">
       <button type="button" class="compact outline" ${act('wb-mark-start')}>标起点 (${fmtTime(draft.start_sec || 0)})</button>
       <button type="button" class="compact outline" ${act('wb-mark-end')}>标终点 (${fmtTime(draft.end_sec || 0)})</button>
-      <small class="muted">播放到目标位置后点击标注时间段</small>
     </div>`;
   } else if (kind === 'image') {
     const hasBox = draft.region && draft.region.w > 0;
     anchorControls = `<div class="wb-anchor-row">
-      <small class="muted">${hasBox ? `已框选区域 (${draft.region.x}%, ${draft.region.y}%, ${draft.region.w}%×${draft.region.h}%)` : '提示：可在上方图片上拖拽框选局部区域，或直接留整体意见'}</small>
+      <small class="muted">${hasBox ? `已框选 (${draft.region.x}%, ${draft.region.y}%, ${draft.region.w}%×${draft.region.h}%)` : '拖拽图片框选区域，或直接留言'}</small>
       ${hasBox ? B('wb-clear-region', 'X', '清除框选', '', 'tiny', '', 12) : ''}
       ${regionCount > 0 ? B('wb-toggle-marks', s.wbHideMarks ? 'Eye' : 'EyeOff', s.wbHideMarks ? '显示图片批注框' : '隐藏图片批注框', '', 'compact outline', s.wbHideMarks ? `显示标记 (${regionCount})` : '隐藏标记', 12) : ''}
     </div>`;
@@ -211,11 +210,11 @@ function renderAnnotationAnchorForm(s, preview, draft, regionCount = 0) {
     </div>`;
   } else if (kind === 'spreadsheet') {
     anchorControls = `<div class="wb-anchor-row">
-      <label class="wb-inline-field">单元格范围（可选） <input id="wb-ann-cells" value="${h(draft.range || '')}" placeholder="点击上方单元格选中，或留空作整表批注" style="width:230px"></label>
+      <label class="wb-inline-field">范围 <input id="wb-ann-cells" value="${h(draft.range || '')}" placeholder="点击单元格选中" style="width:190px"></label>
     </div>`;
   } else if (preview.mode === 'external' || (preview.mode === 'office' && preview.officeKind === 'docx') || isMdRendered) {
     anchorControls = `<div class="wb-anchor-row">
-      <label class="wb-inline-field">位置说明（可选） <input id="wb-ann-loc" value="${h(draft.loc || '')}" placeholder="${isMdRendered ? '如：核心目标 / 表格第 2 行（切换源码可按行号批注）' : '如：第 3 页 / 第二章摘要'}" style="width:260px"></label>
+      <label class="wb-inline-field">位置 <input id="wb-ann-loc" value="${h(draft.loc || '')}" placeholder="${isMdRendered ? '如：核心目标 / 第 2 节' : '如：第 3 页 / 摘要'}" style="width:220px"></label>
     </div>`;
   } else if (kind === 'code' || kind === 'markdown' || kind === 'document') {
     anchorControls = `<div class="wb-anchor-row">
@@ -224,9 +223,9 @@ function renderAnnotationAnchorForm(s, preview, draft, regionCount = 0) {
     </div>`;
   }
   return `<div class="wb-ann-box">
-    <div class="wb-ann-head"><strong>添加产物批注</strong><small class="muted">绑定当前版本，可一键派回 Agent 修改</small></div>
+    <div class="wb-ann-head"><strong>产物批注</strong></div>
     ${anchorControls}
-    <textarea id="wb-ann-text" rows="2" placeholder="描述你想修改的具体内容…">${h(draft.comment || '')}</textarea>
+    <textarea id="wb-ann-text" rows="2" placeholder="输入修改意见…">${h(draft.comment || '')}</textarea>
     <div class="wb-ann-foot">
       ${B('wb-ann-save', 'Check', '保存批注', '', 'outline compact', '保存批注', 13)}
     </div>
@@ -362,25 +361,24 @@ function renderManifestView(s, manifest) {
   const items = manifest?.items || [];
   const regMap = new Map((s.workbench?.registered || []).map((a) => [a.id, a]));
   const targetMember = (s.members || []).find((m) => m.id === s.workbench?.target);
-  const targetLabel = targetMember ? targetMember.name : '主 Agent 统筹编排';
+  const targetLabel = targetMember ? targetMember.name : '主 Agent 统筹';
   return `<div class="wb-manifest">
-    <div class="wb-man-tip">在「产物文件」点击 + 号或预览页「入清单」即可将多个文件整理为有序素材清单，一键交给下一位 Agent 合成或深加工。</div>
     ${items.length ? `<div class="wb-man-list">${items.map((it, idx) => {
       const art = regMap.get(it.artifact_id);
       const ver = art?.versions?.find((v) => v.version_id === it.version_id);
       const latest = art?.versions?.at(-1);
       const outdated = latest && ver && latest.version_id !== ver.version_id;
       const badgeHtml = outdated
-        ? `<span class="wb-man-badge warn">已有新版 v${latest.version_no}</span><button type="button" class="wb-restore-btn" ${act('wb-man-upgrade', String(idx))}>更新</button>`
+        ? `<span class="wb-man-badge warn">新版 v${latest.version_no}</span><button type="button" class="wb-restore-btn" ${act('wb-man-upgrade', String(idx))}>更新</button>`
         : ver?.storage === 'snapshot'
-          ? '<span class="wb-man-badge ok">已锁定快照</span>'
-          : '<span class="wb-man-badge">仅引用原件</span>';
+          ? '<span class="wb-man-badge ok">快照</span>'
+          : '<span class="wb-man-badge">引用</span>';
       return `<div class="wb-man-row">
         <span class="wb-man-idx">${idx + 1}</span>
         <div class="grow clip">
           <div class="wb-man-head"><strong class="clip">${h(it.name)}</strong>${badgeHtml}</div>
           <small class="clip">${h(it.relative)} · v${h(it.version_no)}</small>
-          <input class="wb-man-role" data-man-role="${idx}" value="${h(it.role || '')}" placeholder="用途说明（如：口播脚本 / 背景配音 / 封面图）">
+          <input class="wb-man-role" data-man-role="${idx}" value="${h(it.role || '')}" placeholder="用途（如：脚本 / 配音 / 封面）">
         </div>
         <div class="wb-man-ops">
           ${idx > 0 ? B('wb-man-up', 'ChevronUp', '上移', String(idx), 'tiny', '', 13) : ''}
@@ -389,15 +387,13 @@ function renderManifestView(s, manifest) {
         </div>
       </div>`;
     }).join('')}</div>
-    <textarea id="wb-man-note" rows="2" placeholder="整体编排与合成说明（可选）…">${h(manifest.note || '')}</textarea>
-    <div class="wb-man-summary">共 ${items.length} 项素材 · 将交给 ${h(targetLabel)}</div>
+    <textarea id="wb-man-note" rows="2" placeholder="编排说明（可选）…">${h(manifest.note || '')}</textarea>
     <div class="wb-man-send">
-      <select id="wb-man-target" class="review-select">
-        <option value="">交由主 Agent 统筹编排</option>
-        ${(s.members || []).map((p) => `<option value="${h(p.id)}" ${s.workbench?.target===p.id?'selected':''}>${h(p.name)}${p.kind === 'api' ? '（API）' : ''}</option>`).join('')}
-      </select>
-      ${B('wb-man-dispatch', 'ArrowUp', '按清单派发任务', '', 'primary compact', '按清单派发', 13)}
-    </div>` : empty('Layers', '素材清单还是空的', '在「产物文件」中预览或点击 + 号即可把文件加入编排清单。')}
+      <button type="button" class="pill-select-btn grow" ${act('wb-man-target-menu')} data-tip="选择接收素材清单的成员">
+        ${targetMember ? avatar(targetMember, 16, s) : I('Users', 14)}<span class="clip grow" style="text-align:left">${h(targetLabel)}</span>${I('ChevronDown', 12)}
+      </button>
+      ${B('wb-man-dispatch', 'ArrowUp', '按清单派发任务', '', 'primary compact', '派发', 13)}
+    </div>` : empty('Layers', '素材清单为空', '在产物列表点击 + 号添加文件')}
   </div>`;
 }
 
@@ -413,8 +409,7 @@ export function workbenchPanel(s) {
       <button type="button" class="wb-tab ${subtab === 'manifest' ? 'on' : ''}" ${act('wb-subtab', 'manifest')}>素材清单${manifestCount ? ` (${manifestCount})` : ''}</button>
     </div>
     <span class="grow"></span>
-    ${B('wb-refresh', 'RefreshCw', '刷新工作区与检测外部编辑', '', wb.loading ? 'tiny spin' : 'tiny', '', 14)}
-    ${B('wb-wide', s.wbWide ? 'PanelRight' : 'ZoomIn', s.wbWide ? '恢复常规宽度' : '加宽产物工作台', '', 'tiny', '', 14)}
+    ${B('wb-wide', s.wbWide ? 'PanelRight' : 'ZoomIn', s.wbWide ? '恢复常规宽度' : '加宽查看', '', 'tiny', '', 14)}
   </div>`;
 
   if (subtab === 'manifest') {
@@ -465,7 +460,7 @@ export function workbenchPanel(s) {
     ${wb.loading && !reg.length && !ws.length ? '<p class="hint">正在扫描工作区产物与媒体文件…</p>' : ''}
     ${reg.length ? `<div class="wb-sec-title">已登记与版本追踪产物 · ${reg.length}</div><div class="wb-list">${reg.map((it) => renderCard(it, true)).join('')}</div>` : ''}
     ${ws.length ? `<div class="wb-sec-title">工作区文件 · ${ws.length}</div><div class="wb-list">${ws.slice(0, 60).map((it) => renderCard(it, false)).join('')}</div>` : ''}
-    ${!reg.length && !ws.length && !wb.loading ? empty('FileText', '当前工作区暂无可预览产物', '让 Agent 生成文档、代码、图片或音视频后，即可在此统一查看、批注并编排交接。') : ''}
+    ${!reg.length && !ws.length && !wb.loading ? empty('FileText', '暂无产物', 'Agent 生成的文件将自动显示于此') : ''}
     ${attached.length ? `<div class="wb-sec-title">会话附件 · ${attached.length}</div>${attached.map((a) => `<button type="button" class="row" ${act('preview', a.id)}>${I('Paperclip', 15)}<span class="grow clip">${h(a.name)}</span><small>${bytes(a.bytes)}</small></button>`).join('')}` : ''}
   </div>`;
 }

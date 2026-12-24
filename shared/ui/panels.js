@@ -5,7 +5,7 @@ import {workbenchPanel,appBrandIcon,openerSplitButton,renderDocxView,renderXlsxV
 
 export const tabs=[['activity','活动'],['diff','变更'],['files','产物'],['context','上下文'],['side','追问']];
 export function panelHead(s) {
- if(s.taskId) return `<header class="panel-head">${B('back','ArrowLeft','全部活动','','back','全部活动')}<span class="grow"></span>${B('refresh-detail','RefreshCw','刷新任务')}${B('close-panel','X','关闭')}</header>`;
+ if(s.taskId) return `<header class="panel-head">${B('back','ArrowLeft','全部活动','','back','全部活动')}<span class="grow"></span>${B('close-panel','X','关闭')}</header>`;
  if(s.panel==='viewer') {
    const vTabs=s.viewerTabs||[];
    const activeId=s.viewerTabId||'';
@@ -23,7 +23,7 @@ export function panelHead(s) {
  }
  const openAnn=(s.room?.annotations||[]).filter(a=>a.status==='open').length;
  const sideCount=(s.sideChat?.items||[]).filter(i=>i.role==='assistant').length;
- return `<header class="panel-head">${tabs.map(([v,n])=>B('tab','',n,v,s.panel===v?'active':'',v==='diff'&&openAnn?`${n} ${openAnn}`:v==='side'&&sideCount?`${n} ${sideCount}`:n)).join('')}<span class="grow"></span>${B('close-panel','X','关闭')}</header>`;
+ return `<header class="panel-head">${tabs.map(([v,n])=>`<button type="button" ${act('tab',v)} class="${s.panel===v?'active':''}">${h(v==='diff'&&openAnn?`${n} ${openAnn}`:v==='side'&&sideCount?`${n} ${sideCount}`:n)}</button>`).join('')}<span class="grow"></span>${s.panel==='diff'?B('diff-wide',s.wbWide?'PanelRight':'ZoomIn',s.wbWide?'恢复常规宽度':'加宽代码视图','','tiny','',14):''}${B('close-panel','X','关闭')}</header>`;
 }
 export const groups=[
  ['待我处理',['attention','failed','blocked']],['正在进行',['running']],['等待执行',['queued']],['等待额度或已暂停',['quota','paused']],['已完成',['completed']],['已停止或未授权',['cancelled','declined']]
@@ -105,7 +105,7 @@ export function activity(s) {
     return `<div class="task-group"><h4>${title}<span>${list.length}</span></h4>${list.map(t=>taskItem(t,s)).join('')}</div>`;
   }).join('')}
   ${s.runFilter==='all'?'':usageNote(run?.accounting,false,run?.tasks)}
-  ${!tasks.length||s.statusFilter!==''&&!tasks.some(t=>groups[+s.statusFilter]?.[1].includes(t.status))?empty('ListChecks',filtered?'没有符合筛选条件的活动':'还没有活动',filtered?'换一个成员或状态试试':'发送任务后，可在这里查看进度和补充要求。'):''}
+  ${!tasks.length||s.statusFilter!==''&&!tasks.some(t=>groups[+s.statusFilter]?.[1].includes(t.status))?empty('ListChecks',filtered?'无匹配活动':'暂无活动',filtered?'切换筛选条件试试':'发送任务后在此查看进度'):''}
   ${legacy?.active?`<section class="legacy"><h4>旧任务</h4>${h(legacy.task_title)}<p>${h(legacy.detail)}</p></section>`:''}
   <div class="watch-list">${watches.map(w=>row('watch-detail','ScanEye',w.codex_title,w.watch_id,'<small>'+h(label(w.last_codex_state))+'</small>')).join('')}
   ${row('watch-add','Plus','跟踪 Codex 原会话','','','subtle')}</div>`;
@@ -203,53 +203,57 @@ export function fileViewer(s) {
 }
 
 /**
- * 右侧边栏「侧边追问」视图：独立只读上下文，不写入主会话、不改动项目文件。
+ * 右侧边栏「侧边追问」视图（对齐 ChatGPT / Codex 侧边聊天）：
+ * 空态极简居中，底部悬浮输入卡右下角集成带头像的成员选择器。
  */
 export function sideChat(s) {
  const sc=s.sideChat||{items:[],selection:null,member_id:''};
  const sel=sc.selection;
- const eligible=s.members.filter(p=>['codex','pi','api'].includes(p.kind));
- const activeMemberId=eligible.find(p=>p.id===sc.member_id)?.id||eligible.find(p=>p.id===s.thread?.lead_id)?.id||eligible[0]?.id;
  const items=sc.items||[];
- return `<div class="panel-pad side-chat-wrap">
-   <div class="side-chat-head">
-     <select id="side-member-select" class="review-select" aria-label="选择侧边回答成员">
-       ${!eligible.length?'<option value="">暂无可强制只读的成员</option>':''}
-       ${eligible.map(p=>`<option value="${h(p.id)}" ${p.id===activeMemberId?'selected':''}>${h(p.name)}${p.id===s.thread?.lead_id?'（主）':p.kind==='api'?'（API）':''}</option>`).join('')}
-     </select>
-     ${items.length||sel?B('side-clear','Trash2','清空侧边追问','','tiny','',14):''}
-   </div>
+ const isEmpty=!items.length&&!sel&&!s.sideAsking;
+ return `<div class="side-chat-wrap ${isEmpty?'is-empty':''}">
    ${sel?`<div class="side-context-card">
      <div class="side-context-head">
        <span>${I('Quote',12)} 选中片段${sel.author?' · '+h(sel.author):''}</span>
-       ${B('side-drop-sel','X','移除引用上下文','','tiny','',12)}
+       ${B('side-drop-sel','X','移除引用','','tiny','',12)}
      </div>
      <div class="side-context-body">${h(sel.excerpt)}</div>
      ${sel.comment?`<div class="side-context-note">批注：${h(sel.comment)}</div>`:''}
    </div>`:''}
-   <div class="side-messages">
-     ${items.length?items.map(it=>it.role==='user'
-       ? `<div class="side-msg user"><div class="side-bubble">${h(it.text)}</div></div>`
-       : `<div class="side-msg bot">
-            <div class="side-msg-head">${avatar(it,18,s)}<b>${h(it.member_name||'Agent')}</b>${it.model?`<small class="clip">${h(it.model)}</small>`:''}</div>
-            <div class="prose side-prose">${prose(it.text)}</div>
-            <div class="side-msg-actions">
-              ${B('side-copy','CopyClean','复制回答',it.id,'tiny','',13)}
-              ${B('side-to-main','QuoteClean','引用到主对话',it.id,'compact','引用到主对话',13)}
-            </div>
-          </div>`
-     ).join(''):empty('MessagesSquare','侧边快速追问','在左侧划选任意文本点「在侧边聊天中提问」，或直接在这里发问。追问严格只读，不会写入主对话流。')}
-     ${s.sideAsking?`<div class="side-msg bot"><div class="side-loading">${I('LoaderCircle',14,'spin')}<span>正在只读思考回答…</span></div></div>`:''}
-   </div>
+   ${isEmpty
+     ? `<div class="side-empty"><div class="side-empty-ico">${I('MessageCircle',18)}</div><b>侧边聊天</b><span>独立追问，不写入主对话</span></div>`
+     : `<div class="side-messages">
+       ${items.map(it=>it.role==='user'
+         ? `<div class="side-msg user"><div class="side-bubble">${h(it.text)}</div></div>`
+         : `<div class="side-msg bot">
+              <div class="side-msg-head">${avatar(it,18,s)}<b>${h(it.member_name||'Agent')}</b>${it.model?`<small class="clip">${h(it.model)}</small>`:''}</div>
+              <div class="prose side-prose">${prose(it.text)}</div>
+              <div class="side-msg-actions">
+                ${B('side-copy','CopyClean','复制回答',it.id,'tiny','',13)}
+                ${B('side-to-main','QuoteClean','引用到主对话',it.id,'compact','引用到主对话',13)}
+              </div>
+            </div>`
+       ).join('')}
+       ${s.sideAsking?`<div class="side-msg bot"><div class="side-loading">${I('LoaderCircle',14,'spin')}<span>思考中…</span></div></div>`:''}
+     </div>`}
  </div>`;
 }
 
 export function sideChatBottom(s) {
+ const sc=s.sideChat||{items:[],selection:null,member_id:''};
+ const eligible=s.members.filter(p=>['codex','pi','api'].includes(p.kind));
+ const active=eligible.find(p=>p.id===sc.member_id)||eligible.find(p=>p.id===s.thread?.lead_id)||eligible[0]||null;
+ const hasAny=!!(sc.items?.length||sc.selection);
  return `<div class="task-box side-box">
-   <textarea id="side-input" rows="2" placeholder="针对选中内容继续追问…（Enter 发送，不污染主对话）" ${s.sideAsking?'disabled':''}></textarea>
-   <div class="split">
-     <small class="muted">只读追问 · 不改项目文件</small>
-     ${B('side-send','ArrowUp','发送侧边提问','','send','',16)}
+   <textarea id="side-input" rows="2" placeholder="继续提问…" ${s.sideAsking?'disabled':''}></textarea>
+   <div class="side-box-bar">
+     ${hasAny?B('side-clear','Trash2','清空侧边聊天','','tiny','',14):'<span></span>'}
+     <div class="inline">
+       <button type="button" class="side-member-btn" ${act('side-member-menu')} data-tip="切换侧边回答成员" ${eligible.length?'':'disabled'}>
+         ${active?avatar(active,16,s):I('Users',14)}<span class="clip">${h(active?active.name:'无可用成员')}</span>${I('ChevronDown',12)}
+       </button>
+       ${B('side-send','ArrowUp','发送','','send','',16)}
+     </div>
    </div>
  </div>`;
 }
@@ -325,63 +329,98 @@ export function changes(s) {
  const recentEditor=s.tasks().findLast(t=>t.files?.some(f=>f.replace(/\\/g,'/').endsWith(d?.selected_file||'__none__')));
  const owner=s.room?.worktrees?.find(w=>w.id===s.activeWorktree)?.memberId;
  const defaultTarget=[s.reviewTarget,owner,recentEditor?.member_id,s.thread?.lead_id].find(id=>s.members.some(m=>m.id===id))||'';
- const reviewBar=openAnns.length?`<div class="review-bar">
-   <div class="split"><b>待发批注 · ${openAnns.length} 条</b><small>${new Set(openAnns.map(a=>a.file)).size} 个文件</small></div>
-   <div class="review-bar-row">
-     <select id="review-target" class="review-select" aria-label="选择返工成员">
-       <option value="">交给主 Agent 统一分工</option>
-       ${s.members.map(p=>`<option value="${h(p.id)}" ${p.id===defaultTarget?'selected':''}>${h(p.name)}${p.id===s.thread?.lead_id?'（主）':p.kind==='api'?'（API 顾问）':''}</option>`).join('')}
-     </select>
-     ${B('review-send','ArrowUp','打包发送批注返工','','primary','发送返工')}
-   </div>
-   <label class="sync"><input type="checkbox" id="review-sync" checked> 完成后同步由主 Agent 复核</label>
- </div>`:'';
+ const targetObj=s.members.find(m=>m.id===defaultTarget);
  const wts=s.room?.worktrees||[];
  const activeWt=s.activeWorktree||'';
  const dirs=workspaceDirs(s);
  const curRoot=s.activeRoot&&dirs.includes(s.activeRoot)?s.activeRoot:(dirs[0]||'');
- const rootBar=dirs.length>1&&!activeWt?`<div class="review-bar wt-bar">
-   <select id="root-select" class="review-select" aria-label="切换项目文件夹">
-     ${dirs.map((dir,i)=>`<option value="${h(dir)}" ${dir===curRoot?'selected':''}>${i===0?'主目录 · ':'附加目录 · '}${h(base(dir))}（${h(dir)}）</option>`).join('')}
-   </select>
+ const hasScopeSwitch=wts.length>0||dirs.length>1;
+ const activeWtObj=wts.find(w=>w.id===activeWt);
+ const activeWtMember=activeWtObj?s.members.find(p=>p.id===activeWtObj.memberId):null;
+ const scopeLabel=activeWt?`工作树 · ${activeWtMember?.name||activeWtObj?.branch||''}`:base(curRoot)||'主工作区';
+ const reviewDock=openAnns.length?`<div class="diff-review-dock">
+   <div class="review-bar-row">
+     <button type="button" class="pill-select-btn" ${act('review-target-menu')} data-tip="选择接收批注的返工成员">
+       ${targetObj?avatar(targetObj,16,s):I('Users',14)}<span class="clip">${h(targetObj?targetObj.name:'主 Agent 分工')}</span>${I('ChevronDown',12)}
+     </button>
+     <label class="sync"><input type="checkbox" id="review-sync" checked> 主控复核</label>
+     ${B('review-send','ArrowUp','打包发送批注返工','','primary compact',`返工 (${openAnns.length})`,13)}
+   </div>
  </div>`:'';
- const wtBar=wts.length?`<div class="review-bar wt-bar">
-   <select id="wt-select" class="review-select" aria-label="切换工作树">
-     <option value="" ${!activeWt?'selected':''}>主工作区</option>
-     ${wts.map(w=>{const m=s.members.find(p=>p.id===w.memberId);return `<option value="${h(w.id)}" ${w.id===activeWt?'selected':''}>独立工作树 · ${h(m?.name||w.branch)}</option>`;}).join('')}
-   </select>
-   ${activeWt?`<div class="wt-actions">${B('wt-preview','GitBranch','预检并应用回主工作区',activeWt,'compact','预检并应用')}${B('wt-patch','Copy','复制完整 Patch',activeWt,'compact','复制 Patch',13)}${B('wt-remove','Trash2','清理独立工作树',activeWt,'compact danger','清理',13)}</div>`:''}
- </div>`:'';
- return `<div class="panel-pad"><div class="split"><b>工作区变更</b>${B('reload-diff','RefreshCw','刷新变更')}</div>${rootBar}${wtBar}
- ${d?.head||d?.total_files?`<div class="diff-meta">${d.head?`<span class="head-chip">HEAD ${h(d.head)}</span>`:''}${d.total_files?`<span>共 ${d.total_files} 个变更文件${d.files_truncated?'（展示前 '+d.files.length+' 项）':''}</span>`:''}${openAnns.length?`<span class="accent">${openAnns.length} 条待发批注</span>`:''}</div>`:''}
- ${!d?'<p>读取中…</p>':d.error?'<p>'+h(d.error)+'</p>':d.files?.length?d.files.map(f=>{
-   const fc=anns.filter(a=>a.file===f.path&&a.status==='open').length;
-   const title=f.old_path?`${f.old_path} → ${f.path}`:f.path;
-   return row('diff-file','FileCode',title,f.path,`${fc?`<small class="accent">${fc} 批注</small>`:''}<small class="plus">+${f.added}</small><small class="minus">−${f.removed}</small>`,d.selected_file===f.path?'chosen':'');
- }).join('')+
- `<div class="split"><h4 class="clip" title="${h(d.selected_file)}">${h(d.selected_file)}</h4>${B('attach-diff','Plus','附加完整 Diff 到输入框','','compact','附加 Diff')}</div>
- ${d.truncated?'<p class="hint">当前为长 Diff 预览；点击「附加 Diff」将自动读取完整补丁。悬停代码行左侧 + 可添加行级批注。</p>':'<p class="hint">悬停代码行左侧 + 添加行级批注，打包发给成员修订。</p>'}
- ${diffBlock(d.diff,{annotations:fileAnns,file:d.selected_file,draft:s.annDraft,head:d.head,editable:true})}
- ${reviewBar}`:empty('FileDiff',d.is_git?'暂无未提交变更':d.isolated_from_parent?'自由会话已隔离':'当前项目未使用 Git',d.isolated_from_parent?'无项目归属会话不会读取上层目录 Git 仓库。':'也可以从任务详情查看成员提供的变更。')}</div>`;
+ if(!d) return `<div class="panel-pad"><p class="hint">读取变更中…</p></div>`;
+ if(d.error) return `<div class="panel-pad"><div class="notice">${h(d.error)}</div></div>`;
+ if(!d.files?.length) {
+   return `<div class="panel-pad">${hasScopeSwitch?`<div class="diff-top-row" style="margin-bottom:8px"><button type="button" class="pill-select-btn" ${act('diff-scope-menu')}>${I(activeWt?'GitBranch':'Folder',13)}<span class="clip">${h(scopeLabel)}</span>${I('ChevronDown',12)}</button></div>`:''}${empty('FileDiff',d.is_git?'暂无未提交变更':d.isolated_from_parent?'自由会话已隔离':'未检测到 Git 仓库',d.isolated_from_parent?'无项目归属会话不读取上层 Git':'')}</div>`;
+ }
+ const collapsed=!!s.diffFilesCollapsed;
+ return `<div class="diff-panel">
+   <div class="diff-top-row">
+     ${hasScopeSwitch?`<button type="button" class="pill-select-btn" ${act('diff-scope-menu')} data-tip="切换目录或独立工作树">${I(activeWt?'GitBranch':'Folder',13)}<span class="clip">${h(scopeLabel)}</span>${I('ChevronDown',12)}</button>`:''}
+     ${d.head?`<span class="head-chip">${h(d.head)}</span>`:''}
+     <span class="diff-top-count">${d.total_files||d.files.length} 文件</span>
+     ${openAnns.length?`<span class="diff-top-count accent">${openAnns.length} 批注</span>`:''}
+     <span class="grow"></span>
+     ${activeWt?B('wt-preview','GitBranch','预检并应用回主工作区',activeWt,'tiny','',14)+B('wt-patch','Copy','复制完整 Patch',activeWt,'tiny','',13)+B('wt-remove','Trash2','清理独立工作树',activeWt,'tiny danger','',13):''}
+     <button type="button" class="compact" ${act('diff-toggle-files')} data-tip="${collapsed?'展开文件列表':'收起文件列表'}">${I(collapsed?'ChevronDown':'ChevronUp',13)}<span>${collapsed?'文件列表':'收起'}</span></button>
+   </div>
+   <div class="diff-file-list ${collapsed?'collapsed':''}">${d.files.map(f=>{
+     const fc=anns.filter(a=>a.file===f.path&&a.status==='open').length;
+     const title=f.old_path?`${f.old_path} → ${f.path}`:f.path;
+     return row('diff-file','FileCode',title,f.path,`${fc?`<small class="accent">${fc}</small>`:''}<small class="plus">+${f.added}</small><small class="minus">−${f.removed}</small>`,d.selected_file===f.path?'chosen':'');
+   }).join('')}</div>
+   <div class="diff-stage">
+     <div class="diff-stage-head">
+       <strong class="clip" data-tip="${h(d.selected_file)}">${h(d.selected_file)}</strong>
+       <div class="inline">
+         ${d.truncated?'<small class="muted">节选</small>':''}
+         ${B('attach-diff','Plus','附加完整 Diff 到输入框','','compact','附加 Diff',13)}
+       </div>
+     </div>
+     ${diffBlock(d.diff,{annotations:fileAnns,file:d.selected_file,draft:s.annDraft,head:d.head,editable:true})}
+   </div>
+   ${reviewDock}
+ </div>`;
 }
 
-export const contextKeys=[['goal','目标'],['decisions','已确认的决定'],['contracts','接口约定'],['modified_files','关联文件'],['known_pitfalls','注意事项'],['todos','后续事项']];
+export const contextKeys=[['goal','核心目标'],['decisions','已确认决定'],['contracts','接口约定'],['modified_files','关联文件'],['known_pitfalls','注意事项'],['todos','后续事项']];
 export function context(s) {
  const ctx=s.room?.context||{};
- const rules=s.projectRules;
- const dirs=workspaceDirs(s);
- const curRoot=s.activeRoot&&dirs.includes(s.activeRoot)?s.activeRoot:(dirs[0]||'');
- return `<div class="panel-pad"><div class="split"><b>共享状态卡</b>${B('save-context','Check','保存状态卡','','compact','保存')}</div>
-  <p class="hint">每轮协作开始时自动冻结并按需传给本地成员（API 顾问仍须单独确认）。列表每行一项。</p>
-  ${contextKeys.map(([k,n])=>`<label class="stack">${n}<textarea data-field="${k}" rows="${k==='goal'?4:3}" placeholder="暂无记录">${h(Array.isArray(ctx[k])?ctx[k].join('\n'):ctx[k])}</textarea></label>`).join('')}
-  <div class="rules-box">
-    <div class="split"><b>项目规则文件（只读感知）</b>${B('reload-rules','RefreshCw','重新扫描项目规则')}</div>
-    ${dirs.length>1?`<select id="rules-root-select" class="review-select" style="width:100%;margin:6px 0" aria-label="选择规则目录">${dirs.map((d,i)=>`<option value="${h(d)}" ${d===curRoot?'selected':''}>${i===0?'主目录 · ':'附加目录 · '}${h(base(d))}</option>`).join('')}</select>`:''}
-    ${s.thread?.unassigned?'<p class="hint">无项目归属会话默认不继承外部项目规则。</p>':
-      !rules?'<p class="hint">扫描中…</p>':
-      rules.length?rules.map((r,i)=>row('preview-rule','BookOpen',r.name,String(i),`<small>${bytes(r.bytes)}</small>`)).join('')+'<p class="hint">由各本地引擎原生加载，不会重复注入或自动外发给 API。</p>':
-      '<p class="hint">当前目录未检测到 AGENTS.md / CLAUDE.md。</p>'}
-  </div></div>`;
+ const rules=Array.isArray(s.projectRules)?s.projectRules:[];
+ const editKey=s.ctxEditKey||'';
+ const isFilled=k=>{
+   const v=ctx[k];
+   return Array.isArray(v)?v.some(x=>String(x||'').trim()):!!String(v||'').trim();
+ };
+ const activeKeys=contextKeys.filter(([k])=>isFilled(k)||k===editKey);
+ const emptyKeys=contextKeys.filter(([k])=>!isFilled(k)&&k!==editKey);
+ const renderCard=([k,n])=>{
+   const val=ctx[k];
+   const text=Array.isArray(val)?val.join('\n'):String(val||'');
+   if(editKey===k) {
+     return `<section class="ctx-card" data-ctx-key="${k}">
+       <div class="ctx-card-head"><b>${h(n)}</b></div>
+       <div class="ctx-card-edit">
+         <textarea data-ctx-field="${k}" data-field="${k}" rows="${k==='goal'?4:4}" placeholder="${k==='goal'?'描述本轮核心目标…':'每行一条记录…'}">${h(text)}</textarea>
+         <div class="ctx-card-edit-acts">
+           ${B('ctx-cancel','','取消','','compact','取消')}
+           ${B('ctx-save-field','Check','保存',k,'primary compact','保存',13)}
+         </div>
+       </div>
+     </section>`;
+   }
+   const bodyHtml=k==='goal'
+     ? `<div class="ctx-card-text">${h(text)}</div>`
+     : `<ul class="ctx-card-list">${(Array.isArray(val)?val:text.split('\n')).filter(Boolean).map(x=>`<li>${h(x)}</li>`).join('')}</ul>`;
+   return `<section class="ctx-card" data-ctx-key="${k}">
+     <div class="ctx-card-head"><b>${h(n)}</b>${B('ctx-edit','Pencil','编辑',k,'tiny','',13)}</div>
+     ${bodyHtml}
+   </section>`;
+ };
+ return `<div class="ctx-panel">
+   ${!activeKeys.length?`<div class="ctx-empty">${I('BookOpen',20)}<b>共享状态卡</b><span>记录核心目标与约定，跨轮同步给成员</span></div>`:activeKeys.map(renderCard).join('')}
+   ${emptyKeys.length?`<div class="ctx-add-row">${emptyKeys.map(([k,n])=>`<button type="button" class="ctx-add-chip" ${act('ctx-edit',k)}>${I('Plus',12)}<span>${h(n)}</span></button>`).join('')}</div>`:''}
+   ${rules.length?`<div class="ctx-rules-strip"><small>项目规则</small>${rules.map((r,i)=>row('preview-rule','BookOpen',r.name,String(i),`<small>${bytes(r.bytes)}</small>`)).join('')}</div>`:''}
+ </div>`;
 }
 
 export function followItem(f) {

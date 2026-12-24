@@ -56,7 +56,7 @@ try{
  await page.locator('[data-a=set-permission-preset][data-v=read-only]').click();
  await page.locator('.perms.warn').filter({hasText:'只读审查'}).waitFor();
  await click(page,'permission');await page.locator('[data-a=set-permission-preset][data-v=standard]').click();
- await page.locator('.perms').filter({hasText:'标准审批'}).waitFor();
+ await page.locator('.perms').filter({hasText:'请求批准'}).waitFor();
  await click(page,'strategy');
  await page.locator('[data-a=set-strategy][data-v=auto]').filter({hasText:'智能协作'}).waitFor();
  await screen(page,'strategy-options');

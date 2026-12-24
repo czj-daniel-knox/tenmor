@@ -4,50 +4,68 @@ export const scope=s=>s.thread?.permission_mode||s.config.permission_mode||'work
 export const approvalScope=s=>s.thread?.approval_policy||s.config.approval_policy||'ask';
 export const strategy=s=>s.thread?.strategy||s.config.strategy||'auto';
 const nameOf=(list,k)=>list.find(([id])=>id===k)?.[1]||'';
+const shortPresetLabel={
+  'read-only':'只读审查',
+  'standard':'请求批准',
+  'auto-edit':'常规自主',
+  'full-auto':'完全自主',
+  'worktree':'独立工作树',
+};
+const shortApprovalLabel={inherit:'跟随',ask:'批准','auto-edit':'常规','full-auto':'自主'};
+export const approvalMenuItems=[
+  ['inherit','跟随统一'],
+  ['ask','请求批准'],
+  ['auto-edit','常规自主'],
+  ['full-auto','完全自主'],
+];
 export function modeControl(s){
  const mode=scope(s),ap=approvalScope(s);
  const preset=currentPreset(mode,ap);
  const leadAp=effectiveApproval(s.lead,s.thread,s.config);
  const denied=s.lead&&!capability(s.lead,mode,s.conn(s.lead),leadAp).allowed;
  const overrides=s.members.filter(p=>p.kind!=='api'&&p.approval_policy&&p.approval_policy!=='inherit').length;
- const labelText=preset.label+(overrides?` · ${overrides} 定制`:'');
+ const baseLbl=shortPresetLabel[preset.id]||preset.label;
+ const labelText=baseLbl+(overrides?` · ${overrides} 定制`:'');
  const warnCls=denied?' warn':ap==='full-auto'&&mode!=='read-only'?' warn-soft':'';
- return B('permission',denied?'TriangleAlert':ap==='full-auto'?'Shield':'ShieldCheck','统一权限与各成员设置','','compact perms'+warnCls,labelText);
+ return B('permission',denied?'TriangleAlert':ap==='full-auto'?'Shield':'ShieldCheck','执行权限与审批策略','','compact perms'+warnCls,labelText,14);
 }
 export function permissionMenu(s){
  const mode=scope(s),ap=approvalScope(s);
  const activePreset=currentPreset(mode,ap);
- return `<h5>统一权限预设（作用于全部 Agent）</h5>${permissionPresets.map(pr=>{
-    const members=s.members.map(p=>({p,access:capability(p,pr.mode,s.conn(p),pr.approval)}));
-    const unavailable=members.filter(({access})=>!access.allowed);
-    const supported=members.filter(({access,p})=>access.allowed&&p.kind!=='api');
-    const detail=unavailable.length?'暂不支持 · '+unavailable.map(({p})=>p.name).join('、'):'';
-    const disabled=s.members.length&&!supported.length;
-    const isCur=activePreset.id===pr.id;
-    return `<button type="button" title="${h(pr.brief)}" class="row permission-row" ${act('set-permission-preset',pr.id)} ${disabled?'disabled':''}><div class="grow"><b>${h(pr.label)}</b><small>${h(pr.brief)}</small>${detail?'<small class="blocked-note">'+h(detail)+'</small>':''}</div>${checked(isCur)}</button>`;
- }).join('')}
- ${s.members.length?'<hr><h5>各成员权限与单独设置</h5>':''}
- ${s.members.map(p=>{
-    const c=s.conn(p),effAp=effectiveApproval(p,s.thread,s.config),a=capability(p,mode,c,effAp);
-    const canOverride=p.kind!=='api'&&!(p.kind==='antigravity'&&(p.driver==='desktop'||(!p.driver&&c?.transport==='desktop')));
-    const curVal=p.approval_policy||'inherit';
-    return `<div class="capability">${avatar(p,18,s)}<div class="grow">
-      <div class="cap-head"><b>${h(p.name)}${p===s.lead?' · 主':''}</b>
-      ${canOverride?`<select class="member-perm-select" data-member-approval="${h(p.id)}" aria-label="${h(p.name)} 审批策略">
-        <option value="inherit" ${curVal==='inherit'?'selected':''}>跟随统一（${h(nameOf(approvals,ap))}）</option>
-        ${approvals.map(([k,n])=>`<option value="${h(k)}" ${curVal===k?'selected':''}>${h(n)}</option>`).join('')}
-      </select>`:''}</div>
-      <small class="${a.allowed?'':'blocked-note'}">${h(a.note)}</small></div></div>`;
- }).join('')}
- ${s.busy?'<p class="hint">修改从下一轮或下次权限请求生效</p>':''}`;
+ const core=[
+   ['standard','请求批准','修改与命令先询问'],
+   ['auto-edit','常规自主','工作区内自动放行'],
+   ['full-auto','完全自主','全程自动执行'],
+ ];
+ const modeChips=[
+   ['read-only','Eye','只读审查'],
+   ['worktree','GitBranch','独立工作树'],
+ ].map(([pid,ico,lbl])=>{
+   const pr=permissionPresets.find(x=>x.id===pid);
+   const members=s.members.map(p=>({p,access:capability(p,pr.mode,s.conn(p),pr.approval)}));
+   const unsupported=members.filter(({access,p})=>!access.allowed&&p.kind!=='api');
+   const disabled=s.members.length&&!members.some(({access,p})=>access.allowed&&p.kind!=='api');
+   const tip=unsupported.length?`${pr.brief}（暂不支持：${unsupported.map(x=>x.p.name).join('、')}）`:pr.brief;
+   return `<button type="button" class="perm-mode-chip ${activePreset.id===pid?'on':''}" ${act('set-permission-preset',pid)} data-tip="${h(tip)}" ${disabled?'disabled':''}>${I(ico,13)}<span>${lbl}</span></button>`;
+ }).join('');
+ const localMembers=s.members.filter(p=>p.kind!=='api');
+ return `<h5>统一权限</h5>
+   ${core.map(([pid,lbl,brief])=>`<button type="button" class="row" ${act('set-permission-preset',pid)} data-tip="${h(brief)}"><span class="grow">${lbl}</span>${checked(activePreset.id===pid)}</button>`).join('')}
+   <div class="perm-modes">${modeChips}</div>
+   ${localMembers.length?`<hr><h5>成员单独设置</h5>${localMembers.map(p=>{
+     const c=s.conn(p),effAp=effectiveApproval(p,s.thread,s.config),a=capability(p,mode,c,effAp);
+     const canOverride=!(p.kind==='antigravity'&&(p.driver==='desktop'||(!p.driver&&c?.transport==='desktop')));
+     const curVal=p.approval_policy||'inherit';
+     const curText=shortApprovalLabel[curVal]||'跟随';
+     return `<button type="button" class="perm-member-row capability" ${canOverride?act('perm-member',p.id):''} data-member="${h(p.id)}" data-tip="${h(a.note)}" ${canOverride?'':'disabled'}>${avatar(p,18,s)}<span class="grow clip">${h(p.name)}</span><small>${h(curText)}</small>${canOverride?I('ChevronRight',13):''}</button>`;
+   }).join('')}`:''}`;
 }
 export function strategyButton(s){
  const mode=strategy(s);
- return `<button type="button" class="compact strategy" ${act('strategy')} aria-label="协作方式" title="${nameOf(strategies,mode)}">${I(mode==='solo'?'AtSign':mode==='confirm'?'ListChecks':'Network',15)}<span>${nameOf(strategies,mode)}</span>${I('ChevronDown',12)}</button>`;
+ return `<button type="button" class="compact strategy" ${act('strategy')} aria-label="协作方式" data-tip="协作方式：${h(nameOf(strategies,mode))}">${I(mode==='solo'?'AtSign':mode==='confirm'?'ListChecks':'Network',14)}<span>${nameOf(strategies,mode)}</span>${I('ChevronDown',11)}</button>`;
 }
 export function strategyMenu(s) {
- return '<h5>本次会话的协作方式</h5>'+strategies.map(([k,n,d])=>`<button class="row" ${act('set-strategy',k)}><span class="grow">${n}<small>${h(d)}</small></span>${checked(strategy(s)===k)}</button>`).join('')+
- '<hr><p class="micro-note">消息开头 @成员 可直接交办。更改从下一轮生效，发送给 API 的材料仍需按范围确认。</p>';
+ return '<h5>协作方式</h5>'+strategies.map(([k,n,d])=>`<button class="row" ${act('set-strategy',k)} data-tip="${h(d)}"><span class="grow">${n}</span>${checked(strategy(s)===k)}</button>`).join('');
 }
 function usageParts(a,tasks){
  const fmt=n=>Number.isSafeInteger(n)?n.toLocaleString():'—';

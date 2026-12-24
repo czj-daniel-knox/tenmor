@@ -1,14 +1,18 @@
 import {modeControl,strategyButton} from './controls.js';
-import {$,$$,act,B,I,row,h,base,when,shortTime,logo,navWordmark,isUnassigned,workspaceLabel,workspaceDirs,avatar,prose,label,modelName,modelFull,ring,elapsed,effortLabel,effectiveEffort} from './kit.js';
+import {$,$$,act,B,I,row,h,base,when,shortAge,shortTime,logo,navWordmark,isUnassigned,workspaceLabel,workspaceDirs,avatar,prose,label,modelName,modelFull,ring,elapsed,effortLabel,isTopEffort,effectiveEffort} from './kit.js';
 
 export function nav(s) {
  const threads=s.threads.filter(t=>!t.archived);
  const pendingCount=Math.max((s.pending||[]).length,threads.filter(t=>s.attention.has(t.thread_id)||['attention','quota','failed','paused','partial'].includes(t.status)).length);
  const running=threads.filter(t=>t.status==='running');
  const pinned=threads.filter(t=>t.pinned);
- const item=t=>`<div class="nav-row ${t.thread_id===s.id?'chosen':''}"><button ${act('room',t.thread_id)} class="conversation" title="${h(t.title)}">
-  ${s.attention.has(t.thread_id)?I('CircleHelp',14,'warn'):t.status==='running'?I('LoaderCircle',13,'spin'):''}<span class="clip">${h(t.title)}</span>
- </button>${B('thread-menu','Ellipsis','会话操作',t.thread_id,'tiny')}</div>`;
+ const item=t=>{
+   const isAttn=s.attention.has(t.thread_id),isRun=t.status==='running';
+   const age=shortAge(t.updated_at||t.created_at);
+   return `<div class="nav-row ${t.thread_id===s.id?'chosen':''}"><button ${act('room',t.thread_id)} class="conversation" data-thread-tip="${h(t.thread_id)}">
+   ${isAttn?'<i class="nav-dot attn" aria-hidden="true"></i>':isRun?I('LoaderCircle',13,'spin'):''}<span class="clip">${h(t.title)}</span>
+  </button>${age?`<time class="nav-age">${h(age)}</time>`:''}${B('thread-menu','Ellipsis','会话操作',t.thread_id,'tiny')}</div>`;
+ };
  const unassigned=[];
  const projects=new Map();
  // 先挂载已保存的项目（即使尚未创建会话也能在左侧栏直接管理与开会话）
@@ -28,16 +32,30 @@ export function nav(s) {
  }
  const group=(key,name,list,icon,allow=false,addAction='create',addTitle='在此项目中新建会话',addVal=key,tip=key,badge='',menuVal='')=>{
    const closed=s.closed.has(key);
-   return `<section><div class="group-head"><button ${act('group',key)} title="${h(tip)}" aria-expanded="${!closed}">${I(closed?'ChevronRight':'ChevronDown',12)}${I(icon,15)}<span class="clip">${h(name)}</span>${badge?`<small class="proj-badge">${h(badge)}</small>`:''}</button>${menuVal?B('project-menu','Ellipsis','管理项目',menuVal,'tiny','',13):''}${allow?B(addAction,'Plus',addTitle,addVal,'tiny'):''}</div>
+   return `<section><div class="group-head"><button ${act('group',key)} data-tip="${h(tip)}" aria-expanded="${!closed}">${I(closed?'ChevronRight':'ChevronDown',12)}${I(icon,14)}<span class="clip">${h(name)}</span>${badge?`<small class="proj-badge">${h(badge)}</small>`:''}</button>${menuVal?B('project-menu','Ellipsis','管理项目',menuVal,'tiny','',13):''}${allow?B(addAction,'Plus',addTitle,addVal,'tiny'):''}</div>
    ${closed?'':list.map(item).join('')}</section>`;
  };
  const count=n=>n?'<small class="number">'+n+'</small>':'';
- return `<header class="brand-head">${logo(54)}<div class="brand-copy">${navWordmark}<span class="brand-sub">Agent 协作室<br>Where Agents Work Together</span></div>${B('nav','PanelLeft','收起导航')}</header>
+ // 底部紧凑多引擎额度微环条（参考 Orca 左下角）
+ const byProv=new Map();
+ for(const u of s.usage||[]) {
+   const k=u.provider||'codex';
+   const left=Math.max(0,Math.min(100,Math.round(100-(Number(u.used)||0))));
+   if(!byProv.has(k)||left<byProv.get(k).left) byProv.set(k,{provider:k,left,name:k==='antigravity'?'Antigravity':'Codex'});
+ }
+ const quotaChips=[...byProv.values()].map(q=>{
+   const cls=q.left<=10?'danger':q.left<=25?'low':'';
+   return `<span class="nav-q-chip ${cls}">${avatar(q.provider,13,s)}${ring(q.left,13)}<span>${q.left}%</span></span>`;
+ }).join('');
+ const quotaTip=[...byProv.values()].map(q=>`${q.name} 剩余 ${q.left}%`).join(' · ');
+ return `<header class="brand-head">${logo(30)}<div class="brand-copy">${navWordmark}<span class="brand-sub">Agent 协作室</span></div>${B('nav','PanelLeft','收起导航')}</header>
   <div class="quick">
    ${row('new','SquarePen','新建会话','', '<kbd>Ctrl N</kbd>','new')}
-   ${row('search','Search','搜索','', '<kbd>Ctrl K</kbd>')}
-   ${row('pending-center','Inbox','待我处理','',count(pendingCount))}
-   ${row('search','Activity','进行中','running',count(running.length))}
+   <div class="quick-strip">
+    <button type="button" class="quick-pill" ${act('search')} data-tip="搜索会话与命令" data-tip-kbd="Ctrl K">${I('Search',13)}<span>搜索</span></button>
+    <button type="button" class="quick-pill ${pendingCount?'has-warn':''}" ${act('pending-center')} data-tip="待我处理的审批与异常">${I('Inbox',13)}<span>待处理</span>${count(pendingCount)}</button>
+    <button type="button" class="quick-pill ${running.length?'has-count':''}" ${act('search','running')} data-tip="正在运行的协作会话">${I('Activity',13)}<span>进行中</span>${count(running.length)}</button>
+   </div>
   </div>
   <div class="scroll nav-list">
    ${pinned.length?group('置顶','置顶',pinned,'Pin'):''}
@@ -54,41 +72,46 @@ export function nav(s) {
    )).join('')}
    ${!projects.size&&!unassigned.length?'<div class="hint nav-tip">新会话会按项目显示在这里</div>':''}
   </div>
-  <div class="nav-bottom">${row('settings','Settings','设置','',`<span class="muted status"><i class="led ${s.online?'':'off'}"></i>${s.online?'已连接':'重连中'}</span>`)}</div>`;
+  <div class="nav-bottom">
+   ${quotaChips?`<button type="button" class="nav-quota-bar" ${act('usage')} data-tip="多引擎实时剩余额度" data-tip-sub="${h(quotaTip)}"><span class="nav-quota-label">余量</span><span class="nav-quota-chips">${quotaChips}</span></button>`:''}
+   ${row('settings','Settings','设置','',`<span class="muted status"><i class="led ${s.online?'':'off'}"></i>${s.online?'已连接':'重连中'}</span>`)}
+  </div>`;
 }
 export function header(s) {
  const t=s.thread, count=s.tasks().filter(t=>t.status==='attention').length;
  const dirs=workspaceDirs(s,t);
  const projTitle=isUnassigned(s,t)?'无项目归属 · 默认工作区：'+(t?.workspace||s.config.app_workspace||s.config.default_workspace):(dirs.length>1?`${workspaceLabel(s,t)}（${dirs.length} 个文件夹）\n`+dirs.join('\n'):t?.workspace);
- const people=`<button class="people" ${act('members')} title="本次会话成员" aria-label="本次会话成员">${s.members.slice(0,4).map(p=>avatar(p,24,s)).join('')}<span class="avatar more">${s.members.length>4?'+'+(s.members.length-4):I('Plus',14)}</span></button>`;
+ const people=`<button class="people" ${act('members')} data-tip="管理本次会话成员" aria-label="本次会话成员">${s.members.slice(0,4).map(p=>avatar(p,22,s)).join('')}<span class="avatar more">${s.members.length>4?'+'+(s.members.length-4):I('Plus',13)}</span></button>`;
+ const segTabs=s.plugin
+   ? B('activity','ListChecks','活动','','head-tab '+(s.panel==='activity'?'selected':''),'',16)+(count?`<span class="badge">${count}</span>`:'')
+   : `<div class="head-seg" role="tablist" aria-label="右侧工作台视图">${B('activity','ListChecks','协作活动与交付验收','','head-tab '+(s.panel==='activity'?'selected':''),'活动',15)}${count?`<span class="badge">${count}</span>`:''}${B('files','Layers','产物工作台与多模态审阅','','head-tab '+(s.panel==='files'||s.panel==='viewer'?'selected':''),'产物',15)}${B('diff','FileDiff','工作区变更与行级批注','','head-tab '+(s.panel==='diff'?'selected':''),'变更',15)}</div>`;
  return `<div class="crumbs">${s.plugin?B('nav','Menu','切换会话'):s.navOpen&&!s.small?'':B('nav','PanelLeft','打开导航')}
-   <button class="crumb-project" ${act('workspace-menu')} title="${h(projTitle)}">${h(workspaceLabel(s,t))}</button><span class="slash">/</span>
-   <button class="thread-title" ${act(s.plugin?'nav':'thread-menu',s.id)}><span class="clip">${h(t?.title||'新会话')}</span>${I('ChevronDown',13)}</button></div>
-  <div class="head-tools">${s.plugin?'':people}${B('outline','History','会话目录','','outline-open','',17)}${B('activity','ListChecks','活动','','head-tab '+(s.panel==='activity'?'selected':''),s.plugin?'':'活动',17)}
-  ${count?`<span class="badge">${count}</span>`:''}
+   <button class="crumb-project" ${act('workspace-menu')} data-tip="${h(projTitle)}">${h(workspaceLabel(s,t))}</button><span class="slash">/</span>
+   <button class="thread-title" ${act(s.plugin?'nav':'thread-menu',s.id)} data-tip="会话操作"><span class="clip">${h(t?.title||'新会话')}</span>${I('ChevronDown',13)}</button></div>
+  <div class="head-tools">${s.plugin?'':people}${B('outline','History','会话目录与书签','','outline-open','',16)}${segTabs}
   ${s.plugin?B('desktop','ExternalLink','打开独立窗口')+B('more','Ellipsis','更多操作'):
-   B('files','Layers','产物工作台','','head-tab '+(s.panel==='files'?'selected':''),'产物',16)+B('diff','FileDiff','变更','','head-tab '+(s.panel==='diff'?'selected':''),'变更',16)+B('toggle-panel','PanelRight',s.panel?'收起侧栏':'打开侧栏')}</div>`;
+   B('toggle-panel','PanelRight',s.panel?'收起侧栏':'打开侧栏')}</div>`;
 }
 export function toolbar(s) {
  const p=s.lead, c=s.conn(p);
  const can=s.busy;
  const minLeft=(s.usage||[]).length?Math.min(...s.usage.map(u=>Math.max(0,Math.round(100-u.used)))):null;
  const icon=minLeft!==null?ring(minLeft):'';
- const usageTip=(s.usage||[]).map(u=>`${u.provider==='antigravity'?'Antigravity':'Codex'} ${Math.max(0,Math.round(100-u.used))}%`).join(' · ');
- const m=c?.models?.find(x=>x.id===p?.model), effort=effectiveEffort(p,c);
+ const usageTip=(s.usage||[]).map(u=>`${u.provider==='antigravity'?'Antigravity':'Codex'} 剩余 ${Math.max(0,Math.round(100-u.used))}%`).join(' · ');
+ const m=c?.models?.find(x=>x.id===p?.model), effort=effectiveEffort(p,c), ultra=isTopEffort(m,effort);
  return `<div class="compose-left">
-   ${B('add','Plus','添加文件、技能或引用','','add', '',19)}
-   <button class="model-btn compact" ${act('model',p?.id)} title="${h(modelFull(p,c))}">${avatar(c||p||'antigravity',17,s)}<span class="clip">${h(modelName(p,c))}</span>
-   ${effort?'<small>'+h(effortLabel(m,effort))+'</small>':''}${I('ChevronDown',12)}</button>
-   ${B('members','Users','选择成员','','compact members-btn','成员')}
+   ${B('add','Plus','添加文件、技能或引用','','add', '',16)}
+   <button class="model-btn compact" ${act('model',p?.id)} data-tip="选择推理强度与模型" data-tip-kbd="Ctrl+Shift+M">${avatar(c||p||'antigravity',15,s)}<span class="clip">${h(modelName(p,c))}</span>
+   ${effort?`<small class="${ultra?'effort-ultra':''}">${h(effortLabel(m,effort))}</small>`:''}${I('ChevronDown',11)}</button>
+   ${B('members','Users','选择成员','','compact members-btn','成员',14)}
    ${strategyButton(s)}
-   ${B('playbooks','BookOpen','协作剧本模板','','compact','剧本',15)}
+   ${B('playbooks','BookOpen','协作剧本模板','','compact','剧本',14)}
    </div>
    <div class="compose-right">
-   <button type="button" class="icon-btn meter ${minLeft!==null&&minLeft<=5?'danger':minLeft!==null&&minLeft<=20?'warn':''}" ${act('usage')} title="${h(usageTip?`多引擎剩余额度（${usageTip}）与 API 消耗`:'查看多 Agent 额度与 API 消耗')}">${icon||I('Activity',16)}</button>
+   <button type="button" class="icon-btn meter ${minLeft!==null&&minLeft<=10?'danger':minLeft!==null&&minLeft<=25?'warn':''}" ${act('usage')} data-tip="多 Agent 额度与 API 消耗" ${usageTip?`data-tip-sub="${h(usageTip)}"`:''}>${icon||I('Activity',14)}</button>
    ${modeControl(s)}
-   ${can?B('stop','Square','停止本轮','','stop'):''}
-   ${B('send','ArrowUp',s.memo?'保存备忘':can?'补充要求':'发送','','send','',19)}
+   ${can?B('stop','Square','停止本轮','','stop','',12):''}
+   ${B('send','ArrowUp',s.memo?'保存备忘':can?'补充要求':'发送','','send','',16)}
   </div>`;
 }
 export function fileLine(file,show=true) {
@@ -125,7 +148,7 @@ export function message(s,m,last,activeRun=null) {
  const actions=mine
    ? B('copy','CopyClean','复制消息',m.id,'msg-act','',14)
      +(isRunningMine
-       ? `<button type="button" class="msg-recall-btn" ${act('recall-edit',m.id)} title="停止正在进行的任务并将消息撤回到输入框重新编辑">${I('RotateCcw',13)}<span>撤回重编</span></button>`
+       ? `<button type="button" class="msg-recall-btn" ${act('recall-edit',m.id)} data-tip="停止当前任务并撤回至输入框重新编辑">${I('RotateCcw',13)}<span>撤回重编</span></button>`
        : B('edit-msg','Pencil',memo?'编辑备忘':'编辑并重新发送',m.id,'msg-act','',14))
    : B('copy','CopyClean','复制消息',m.id,'msg-act','',14)
      +(canFork?B('fork','ForkBranch','从此处分支新会话',m.id,'msg-act','',14):'')
@@ -140,7 +163,7 @@ export function message(s,m,last,activeRun=null) {
   ? `<div class="msg-quotes">${m.quotes.map(q=>`<details class="msg-quote-item"><summary>${I('Quote',12)}<span class="clip">${h(q.author?q.author+'：':'')}${h(String(q.excerpt||'').replace(/\s+/g,' ').slice(0,72))}</span>${q.comment?'<em class="quote-has-note">含批注</em>':''}</summary><div class="msg-quote-body"><p>${h(q.excerpt)}</p>${q.comment?`<small>批注：${h(q.comment)}</small>`:''}</div></details>`).join('')}</div>`
   : '';
  const bodyHtml=isEditing
-  ? `<div class="msg-edit-box"><textarea id="msg-edit-input" data-msg="${h(m.id)}" rows="3" aria-label="编辑消息内容">${h(raw)}</textarea><div class="msg-edit-foot"><span class="msg-edit-tip">${memo?'仅在当前会话原地更新备忘':'保存后将从此处开启新分支重新发送，原历史完整保留'}</span><div class="msg-edit-acts"><button type="button" class="msg-edit-cancel" ${act('edit-msg-cancel')}>取消</button><button type="button" class="msg-edit-save" ${act('edit-msg-save',m.id)}>${memo?'保存备忘':'重新发送'}</button></div></div></div>`
+  ? `<div class="msg-edit-box"><textarea id="msg-edit-input" data-msg="${h(m.id)}" rows="3" aria-label="编辑消息内容">${h(raw)}</textarea><div class="msg-edit-foot"><span class="msg-edit-tip">${memo?'原地更新备忘':'保存后将分支重发'}</span><div class="msg-edit-acts"><button type="button" class="msg-edit-cancel" ${act('edit-msg-cancel')}>取消</button><button type="button" class="msg-edit-save" ${act('edit-msg-save',m.id)}>${memo?'保存备忘':'重新发送'}</button></div></div></div>`
   : `${titleLine}<div class="${mine?'bubble':'prose'} ${long?'long':''}">${mine?h(raw):prose(raw)}</div>${long?B('expand','ChevronDown','展开全文',m.id,'text-link','展开全文'):''}`;
  return `<article class="message ${kind} ${memo?'memo':''} ${isRunningMine?'running-mine':''} ${isEditing?'editing-mine':''} ${!mine&&!first?'continued':''}" data-msg="${h(m.id)}">
   ${first?`<header>${m.sender==='system'?logo(18):avatar(m,21,s)}<b>${h(who)}</b>${m.model?`<span class="model-hint clip">${h(m.model)}</span>`:''}</header>`:''}

@@ -1,9 +1,12 @@
 import {modes,approvals,strategies} from '../policy.mjs';
 import {usageNote} from './controls.js';
-import {act,h,avatar,checked,I,B,row,modelFull,bytes,ring,textInput,logo,brandName} from './kit.js';
-export const settings=[['general','SlidersHorizontal','通用'],['appearance','Paintbrush','外观'],['connections','Plug','Agent 与模型'],['tools','Laptop','本地工具'],['permissions','Shield','工作区与权限'],['usage','Activity','用量与额度'],['storage','HardDrive','存储与缓存'],['keys','Keyboard','快捷键'],['about','Info','关于']];
+import {act,h,avatar,checked,I,B,row,modelFull,bytes,ring,donutRing,textInput,logo,brandName,empty} from './kit.js';
+import {appBrandIcon} from './workbench.js';
+export const settings=[['general','SlidersHorizontal','通用'],['appearance','Paintbrush','外观'],['connections','Plug','Agent 与模型'],['playbooks','BookOpen','协作剧本'],['tools','Laptop','本地工具'],['permissions','Shield','工作区与权限'],['usage','Activity','用量与额度'],['storage','HardDrive','存储与缓存'],['keys','Keyboard','快捷键'],['about','Info','关于']];
 export const permissions=modes;
-const setting=(title,hint,control)=>`<div class="setting"><div class="grow"><b>${h(title)}</b><small>${h(hint)}</small></div>${control}</div>`;
+const setting=(title,hint,control)=>`<div class="setting"><div class="grow"><b>${h(title)}</b>${hint?`<small>${h(hint)}</small>`:''}</div>${control}</div>`;
+const groupCard=inner=>`<div class="settings-group">${inner}</div>`;
+const secHead=(title,extra='')=>`<div class="settings-sec-head"><h4>${h(title)}</h4>${extra}</div>`;
 const key=(s,k)=>`<button ${act('switch',k)} role="switch" aria-checked="${!!s.config[k]}" class="switch"><i></i></button>`;
 const stateLabel=c=>c.disabled?'已停用':({ready:'已连接',unknown:'待检测',detected:'已发现',missing:'未安装',error:'连接失败',login:'需登录'})[c.status]||'待配置';
 function connectionItem(c,s) {
@@ -22,14 +25,28 @@ function connectionItem(c,s) {
     ${c.desktopReady?'<small>桌面桥已连接</small>':''}</div>${c.error?'<div class="notice">'+h(c.error)+'</div>':''}`:''}
  </div>`;
 }
-function resetCountdown(ts) {
+function resetCountdown(ts, compact=false) {
  if(!ts)return '';
  const diffSec=Math.max(0,Math.floor(ts-Date.now()/1000));
  const clock=new Date(ts*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
- if(diffSec<60)return `即将重置（${clock}）`;
+ if(diffSec<60)return compact?'即将重置':`即将重置（${clock}）`;
  const hrs=Math.floor(diffSec/3600),mins=Math.floor((diffSec%3600)/60),days=Math.floor(hrs/24);
- const span=days>=1?`${days} 天 ${hrs%24} 小时后重置`:hrs>=1?`${hrs} 小时 ${mins} 分后重置`:`${mins} 分钟后重置`;
- return `${span} · ${clock}`;
+ const span=days>=1?`${days}天${hrs%24}时后重置`:hrs>=1?`${hrs}时${mins}分后重置`:`${mins}分钟后重置`;
+ return compact?span:`${span} · ${clock}`;
+}
+function bucketLabels(x, cardName='') {
+ const win=x.minutes===10080?'每周窗口':x.minutes>=60?(x.minutes/60)+' 小时窗口':x.minutes?x.minutes+' 分钟窗口':'';
+ const raw=String(x.label||'').trim();
+ const full=raw&&!/^(codex|antigravity)$/i.test(raw)
+   ? (win&&!raw.includes('窗口')&&!raw.includes('小时')&&!raw.includes('周')?`${raw} · ${win}`:raw)
+   : (win||raw||cardName||'配额窗口');
+ let short=full
+   .replace(/Claude and GPT models/i,'Claude / GPT')
+   .replace(/Gemini Models/i,'Gemini')
+   .replace(/\s*·\s*5\s*小时窗口/,' · 5h')
+   .replace(/\s*·\s*每周窗口/,' · 每周')
+   .replace(/5\s*小时窗口/,'5 小时窗口');
+ return {full,short};
 }
 function fmtCosts(costs, kind = 'api') {
  const entries=Object.entries(costs||{}).filter(([,v])=>v>0);
@@ -51,42 +68,70 @@ export function usage(s) {
    return [...grouped].map(([prov,buckets])=>({provider:prov,name:prov==='antigravity'?'Antigravity':'Codex',kind:prov,status:'ok',source:buckets[0]?.source||'',buckets}));
  })();
 
- const quotaBody=cards.length
-   ? `<div class="quota-grid">${cards.map(card=>{
-     const buckets=card.buckets||[];
-     const bal=card.balance;
-     const connObj=s.connections?.find(c=>c.id===card.provider)||card;
-     return `<div class="quota-card">
-       <div class="quota-card-head">${avatar(connObj,20)}<strong class="clip">${h(card.name||card.provider)}</strong><small class="clip">${h(card.source||'')}</small></div>
-       ${buckets.length?buckets.map(x=>{
-         const pct=Math.max(0,Math.min(100,Math.round(100-x.used)));
-         const period=x.label||(x.minutes===10080?'每周窗口':x.minutes>=60?(x.minutes/60)+' 小时窗口':x.minutes?x.minutes+' 分钟窗口':'配额窗口');
-         const fillCls=pct<=8?'danger':pct<=20?'warn':'';
-         const pctText=pct<=8?`将用尽 · 剩余 ${pct}%`:pct<=20?`偏低 · 剩余 ${pct}%`:`剩余 ${pct}%`;
-         return `<div class="quota-bar-row">
-           <div class="quota-bar-top"><span class="clip">${h(period)}</span><strong class="${pct<=20?'low':''}">${h(pctText)}</strong></div>
-           <div class="quota-track"><div class="quota-fill ${fillCls}" style="width:${pct}%"></div></div>
-           <small class="muted">${h(resetCountdown(x.resets)||'实时订阅配额')}</small>
-         </div>`;
-       }).join(''):''}
-       ${bal?.entries?.length?`<div class="quota-bar-row"><div class="quota-bar-top"><span>账户预付余额</span><strong>${bal.entries.map(e=>`${h(e.currency)} ${Number(e.total||0).toFixed(2)}`).join(' · ')}</strong></div></div>`:''}
-       ${card.error?`<div class="quota-err">${h(card.error)}</div>`:''}
-       ${!buckets.length&&!bal?.entries?.length&&!card.error?`<p class="quota-note">${h(card.note||'暂无订阅额度窗口数据')}</p>`:''}
-     </div>`;
-   }).join('')}</div>`
-   : s.usageLoading?'<p class="hint">正在并发查询各 Agent 实时订阅额度与余额…</p>':'<p class="hint">点击右上角刷新查询 Codex、Antigravity 与支持余额接口的 API 服务。</p>';
+ const subCards=cards.filter(c=>(c.buckets?.length>0)||!!c.error);
+ const balanceCards=cards.filter(c=>!(c.buckets?.length>0)&&!c.error&&(c.balance?.entries?.length>0));
+ const localOnlyCards=cards.filter(c=>!(c.buckets?.length>0)&&!(c.balance?.entries?.length>0)&&!c.error);
+ const renderCard=card=>{
+   const buckets=card.buckets||[];
+   const bal=card.balance;
+   const connObj=s.connections?.find(c=>c.id===card.provider)||card;
+   return `<div class="quota-card">
+     <div class="quota-card-head">${avatar(connObj,20)}<strong class="clip">${h(card.name||card.provider)}</strong><small class="clip">${h(card.source||'')}</small></div>
+     ${buckets.length?`<div class="quota-ring-list">${buckets.map(x=>{
+       const used=Math.max(0,Math.min(100,Math.round(Number(x.used)||0)));
+       const pct=Math.max(0,Math.min(100,100-used));
+       const {full,short}=bucketLabels(x,card.name||card.provider);
+       const pctCls=pct<=10?'danger':pct<=25?'warn':'';
+       const resetShort=resetCountdown(x.resets,true)||'实时配额';
+       const resetFull=resetCountdown(x.resets,false)||'实时配额';
+       const tipSub=`剩余 ${pct}%（已用 ${used}%）· ${resetFull}`;
+       return `<div class="quota-ring-item" data-tip="${h(full)}" data-tip-sub="${h(tipSub)}">
+         <div class="quota-ring-meta">
+           <span class="quota-ring-tag">${h(short)}</span>
+           <span class="quota-ring-reset">${h(resetShort)}</span>
+         </div>
+         <div class="quota-ring-stat">
+           <span class="quota-ring-pct ${pctCls}">剩余 ${pct}%</span>
+           ${donutRing(pct,26)}
+         </div>
+       </div>`;
+     }).join('')}</div>`:''}
+     ${bal?.entries?.length?`<div class="quota-bar-row"><div class="quota-bar-top"><span>账户余额</span><strong>${bal.entries.map(e=>`${h(e.currency)} ${Number(e.total||0).toFixed(2)}`).join(' · ')}</strong></div></div>`:''}
+     ${card.error?`<div class="quota-err">${h(card.error)}</div>`:''}
+   </div>`;
+ };
+ const renderBalanceBar=card=>{
+   const connObj=s.connections?.find(c=>c.id===card.provider)||card;
+   const balText=(card.balance?.entries||[]).map(e=>`${h(e.currency)} ${Number(e.total||0).toFixed(2)}`).join(' · ');
+   return `<div class="quota-card quota-balance-bar">
+     ${avatar(connObj,20)}
+     <div class="grow clip"><strong>${h(card.name||card.provider)}</strong><small>${h(card.source||'账户余额')}</small></div>
+     <strong class="quota-balance-val">${balText}</strong>
+   </div>`;
+ };
+
+ const gridCls=subCards.length===1?'quota-grid single':'quota-grid';
+ const quotaBody=(subCards.length||balanceCards.length||localOnlyCards.length)
+   ? `${subCards.length?`<div class="${gridCls}">${subCards.map(renderCard).join('')}</div>`:''}
+      ${balanceCards.length?`<div class="quota-balance-list">${balanceCards.map(renderBalanceBar).join('')}</div>`:''}
+      ${localOnlyCards.length?`<div class="quota-local-strip"><small>无远端订阅额度</small>${localOnlyCards.map(c=>{
+        const connObj=s.connections?.find(x=>x.id===c.provider)||c;
+        return `<span class="quota-local-pill" data-tip="${h(c.name||c.provider)}" data-tip-sub="${h(c.note||'无远端订阅额度查询，Token 消耗见「API 与 Token 消耗」')}">${avatar(connObj,15)}<span>${h(c.name||c.provider)}</span></span>`;
+      }).join('')}</div>`:''}`
+   : `<div class="ledger-empty">${I(s.usageLoading?'LoaderCircle':'Activity',20,s.usageLoading?'spin':'')}<span>${s.usageLoading?'正在获取实时额度…':'暂无可展示的订阅额度'}</span></div>`;
 
  const cacheRate=curBucket.input>0?Math.round((curBucket.cached/curBucket.input)*100):0;
  const connKindMap=new Map((ledger?.byConnection||[]).map(c=>[c.connection_id,c.kind]));
- const ledgerBody=`<div class="ledger-ranges">${[['today','今日'],['week','近 7 天'],['month','近 30 天'],['all','全部']].map(([k,n])=>`<button type="button" class="wb-chip ${range===k?'on':''}" ${act('ledger-range',k)}>${n}</button>`).join('')}</div>
-   <div class="ledger-kpis">
-     <div class="ledger-kpi"><small>调用次数</small><strong>${curBucket.calls.toLocaleString()} 次</strong><span class="kpi-sub">跨全部已接入服务</span></div>
-     <div class="ledger-kpi"><small>Token 总量</small><strong>${curBucket.total.toLocaleString()}</strong><span class="kpi-sub">缓存命中 ${cacheRate}%</span></div>
-     <div class="ledger-kpi"><small>API 估算费用</small><strong>${fmtCosts(curBucket.costs,'api')}</strong><span class="kpi-sub">按自填单价折算</span></div>
+ const rangeStrip=`<div class="ledger-ranges">${[['today','今日'],['week','近 7 天'],['month','近 30 天'],['all','全部']].map(([k,n])=>`<button type="button" class="wb-chip ${range===k?'on':''}" ${act('ledger-range',k)}>${n}</button>`).join('')}</div>`;
+ const ledgerBody=`<div class="ledger-kpis">
+     <div class="ledger-kpi"><small>调用次数</small><strong>${curBucket.calls.toLocaleString()}</strong></div>
+     <div class="ledger-kpi"><small>Token 总量</small><strong>${curBucket.total.toLocaleString()}</strong>${curBucket.total?`<span class="kpi-sub">缓存命中 ${cacheRate}%</span>`:''}</div>
+     <div class="ledger-kpi"><small>API 估算费用</small><strong>${fmtCosts(curBucket.costs,'api')}</strong></div>
    </div>
-   ${ledger?.byConnection?.length?`<h4>按连接服务汇总</h4><table class="ledger-table"><thead><tr><th>连接</th><th class="num">调用</th><th class="num">输入 / 缓存</th><th class="num">输出</th><th class="num">估算费用</th></tr></thead><tbody>${ledger.byConnection.map(r=>`<tr><td>${h(r.name)}</td><td class="num">${r.calls}</td><td class="num">${r.input.toLocaleString()} / ${r.cached.toLocaleString()}</td><td class="num">${r.output.toLocaleString()}</td><td class="num">${fmtCosts(r.costs,r.kind)}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">所选时间范围内暂无消耗记录。完成任意会话调用后会自动累计在此处。</p>'}
-   ${ledger?.byModel?.length?`<h4>按模型明细</h4><table class="ledger-table"><thead><tr><th>模型</th><th>来源</th><th class="num">总 Token</th><th class="num">估算费用</th></tr></thead><tbody>${ledger.byModel.slice(0,12).map(r=>`<tr><td>${h(r.model)}</td><td>${h(r.connection_name)}</td><td class="num">${r.total.toLocaleString()}</td><td class="num">${fmtCosts(r.costs,connKindMap.get(r.connection_id)||'api')}</td></tr>`).join('')}</tbody></table>`:''}`;
+   ${ledger?.byConnection?.length?`<div class="ledger-section"><h4>按服务汇总</h4><table class="ledger-table"><thead><tr><th>服务</th><th class="num">调用</th><th class="num">输入 / 缓存</th><th class="num">输出</th><th class="num">估算费用</th></tr></thead><tbody>${ledger.byConnection.map(r=>`<tr><td>${h(r.name)}</td><td class="num">${r.calls}</td><td class="num">${r.input.toLocaleString()} / ${r.cached.toLocaleString()}</td><td class="num">${r.output.toLocaleString()}</td><td class="num">${fmtCosts(r.costs,r.kind)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="ledger-empty">${I('Activity',18)}<span>所选时段暂无调用记录</span></div>`}
+   ${ledger?.byModel?.length?`<div class="ledger-section"><h4>按模型明细</h4><table class="ledger-table"><thead><tr><th>模型</th><th>来源</th><th class="num">总 Token</th><th class="num">估算费用</th></tr></thead><tbody>${ledger.byModel.slice(0,12).map(r=>`<tr><td>${h(r.model)}</td><td>${h(r.connection_name)}</td><td class="num">${r.total.toLocaleString()}</td><td class="num">${fmtCosts(r.costs,connKindMap.get(r.connection_id)||'api')}</td></tr>`).join('')}</tbody></table></div>`:''}`;
 
+ const syncBadge=s.usageLoading?'<span class="usage-sync"><i class="led pulse"></i>同步中</span>':'';
  return `<div class="usage">
    <div class="usage-bar">
      <div class="usage-tabs">
@@ -94,55 +139,81 @@ export function usage(s) {
        <button type="button" class="usage-tab ${tab==='ledger'?'on':''}" ${act('usage-tab','ledger')}>API 与 Token 消耗</button>
      </div>
      <span class="grow"></span>
-     ${B('reload-usage','RefreshCw','刷新实时额度与账本','',s.usageLoading?'spin':'')}
+     ${tab==='ledger'?rangeStrip:syncBadge}
    </div>
    ${tab==='quotas'?quotaBody:ledgerBody}
-   <p class="hint">订阅额度与本地 Token 账本分开展示。API 服务可在「设置 → Agent 与模型」中选填每百万 Token 单价以启用费用估算。</p>
  </div>`;
 }
 function content(s,k) {
  const cfg=s.config;
  switch(k) {
- case 'general':return setting('新会话主 Agent','已有会话保留各自选择',B('default-lead','ChevronDown','新会话主 Agent','','outline',s.connections.find(c=>c.id===cfg.lead_provider)?.name||'选择本地成员'))+
-  '<h4>新会话默认方式</h4><p class="hint">新建会话后可以直接发送任务。你也可以在输入框中临时切换本会话的协作方式。</p>'+strategies.map(([v,n,d])=>setting(n,d,B('default-strategy',(cfg.strategy||'auto')===v?'CircleCheck':'Network',n,v,(cfg.strategy||'auto')===v?'accent':''))).join('')+
-  '<hr>'+setting('回车发送','Shift + Enter 换行。关闭后使用 Ctrl + Enter 发送。',key(s,'enter_send'))+setting('保存草稿','分别保留各会话上次未发送的内容',key(s,'save_drafts'))+
-  setting('自动展开活动','开始协作时，在较宽的窗口打开右侧栏',key(s,'show_activity'))+
-  setting('已归档会话','可恢复以前归档的协作记录',B('search','Archive','已归档会话','archive','outline','查看'));
- case 'appearance':return `<h4>主题</h4><div class="themes">${[['light','Sun','浅色'],['dark','Moon','深色'],['system','Monitor','跟随系统']].map(([id,icon,label])=>
+ case 'general':{
+  const leadConn=s.connections.find(c=>c.id===cfg.lead_provider);
+  return groupCard(
+   setting('新会话主 Agent','',`<button type="button" class="pill-select-btn" ${act('default-lead')}>${leadConn?avatar(leadConn,15):''}<span class="clip">${h(leadConn?.name||'选择成员')}</span>${I('ChevronDown',12)}</button>`)+
+   setting('回车发送','Shift + Enter 换行',key(s,'enter_send'))+
+   setting('保存草稿','',key(s,'save_drafts'))+
+   setting('自动展开活动','宽屏协作时自动打开右侧栏',key(s,'show_activity'))+
+   setting('已归档会话','',B('search','Archive','已归档会话','archive','outline','查看'))
+  )+
+  secHead('默认协作方式')+
+  groupCard(strategies.map(([v,n,d])=>setting(n,d,B('default-strategy',(cfg.strategy||'auto')===v?'CircleCheck':'Network',n,v,(cfg.strategy||'auto')===v?'accent':''))).join(''));
+ }
+ case 'appearance':return secHead('主题')+`<div class="themes">${[['light','Sun','浅色'],['dark','Moon','深色'],['system','Monitor','跟随系统']].map(([id,icon,label])=>
    `<button class="theme-swatch ${id} ${cfg.theme===id?'on':''}" ${act('theme-'+id)}><div class="sample"><div></div><span></span><b></b></div><span>${I(icon)} ${label} ${checked(cfg.theme===id)}</span></button>`).join('')}</div>`+
-   setting('减少动态效果','关闭浮层和侧栏的过渡动画',key(s,'reduce_motion'))+setting('侧栏宽度','导航栏 236 px，活动栏 380 px',B('restore-width','RotateCcw','恢复宽度','','outline','恢复默认'));
- case 'connections':return `<div class="split"><h4>协议直连与本机 Agent</h4>${B('add-conn','Search','搜索并添加本地 Agent','acp','compact','搜索 / 添加本地 Agent')}</div>
-  ${s.connections.filter(c=>c.kind!=='api').map(c=>connectionItem(c,s)).join('')}
-  <div class="split"><h4>桌面客户端联动接入</h4></div>
-  <p class="hint">除标准协议（ACP / App Server / Pi RPC）直连外，Tenmor 支持通过 MCP 侧栏插件与 Antigravity 客户端共享会话，并可在「活动」中跟踪、聚焦及交棒本机 Codex Desktop 原会话；专业创作软件（VS Code / Word / 剪映等）请在左侧「本地工具」中配置打开器。</p>
-  <div class="split"><h4>模型 API 服务</h4>${B('add-conn','Plus','添加模型服务','api','compact','添加服务')}</div>
-  ${s.connections.filter(c=>c.kind==='api').map(c=>connectionItem(c,s)).join('')||'<p class="hint">支持兼容 OpenAI 的远程或本地模型服务。模型只能读取你选择的材料，提供分析和审阅建议。</p>'}
-  ${B('add-conn','Laptop','本地模型服务','local','subtle','添加本地模型服务')}`;
+   groupCard(setting('减少动态效果','',key(s,'reduce_motion'))+setting('侧栏宽度','恢复默认布局比例',B('restore-width','RotateCcw','恢复宽度','','outline','恢复默认')));
+ case 'connections':return secHead('本地 Agent',B('add-conn','Search','搜索并添加本地 Agent','acp','compact','搜索 / 添加'))+
+  s.connections.filter(c=>c.kind!=='api').map(c=>connectionItem(c,s)).join('')+
+  secHead('模型 API 服务',`<div class="inline">${B('add-conn','Laptop','添加本地模型服务','local','compact','本地服务')}${B('add-conn','Plus','添加模型 API 服务','api','compact','添加服务')}</div>`)+
+  (s.connections.filter(c=>c.kind==='api').map(c=>connectionItem(c,s)).join('')||'<p class="hint">暂无 API 服务，点击右上角添加</p>');
+ case 'playbooks':{
+   const list=s.playbooks||[];
+   const catNames={research:'调研',media:'音视频',document:'文档',code:'开发',custom:'自定义'};
+   const hasHiddenOrMod=list.filter(x=>x.builtin&&!x.modified).length<4;
+   return secHead(`全部剧本 (${list.length})`,`<div class="inline">${hasHiddenOrMod?B('pb-restore','RotateCcw','恢复默认内置剧本','','compact','恢复默认',13):''}${B('pb-new','Plus','新建协作剧本','','primary compact','新建剧本',13)}</div>`)+
+     (list.length?list.map(pb=>`<div class="pb-card">
+       <div class="pb-card-head"><strong>${h(pb.name)}</strong><span class="pb-tag ${pb.builtin&&!pb.modified?'':'custom'}">${h(pb.builtin&&!pb.modified?(catNames[pb.category]||'内置'):'自定义')}</span><span class="grow"></span>
+         ${B('pb-edit','Pencil','编辑剧本',pb.id,'tiny','',13)}
+         ${B('pb-del','Trash2','删除剧本',pb.id,'tiny','',13)}</div>
+       ${pb.description&&!pb.description.includes('→')?`<p>${h(pb.description)}</p>`:''}
+       <div class="pb-steps-mini">${(pb.steps||[]).map((st,i)=>`<span>${i+1}. ${h(st.title)}</span>`).join('')}</div>
+     </div>`).join(''):empty('BookOpen','暂无协作剧本','点击右上角新建，或恢复默认剧本'));
+ }
  case 'tools':{
    const tc=s.localTools||{apps:[],rules:[]};
    const apps=tc.apps||[];
-   return `<p class="hint">为不同产物类型配置本机专业软件打开器（Markdown / LaTeX 默认优先 VS Code，Word 文档默认优先 Microsoft Word，均可自由切换）。三级权限严格隔离：<strong>查看</strong>与<strong>外部打开</strong>绝不向 Agent 授予任意命令执行权限。</p>
-    <h4>按文件类型设置打开器</h4>
-    ${(tc.rules||[]).map(r=>`<div class="tool-rule-row">
-      <div class="grow"><b>${h(r.label)}</b><small>${h(r.extensions.slice(0,8).join(' '))}${r.extensions.length>8?' …':''}</small></div>
-      <select class="review-select" data-tool-rule="${h(r.id)}" aria-label="${h(r.label)}打开程序">
-        ${apps.map(a=>`<option value="${h(a.id)}" ${r.preferredAppId===a.id?'selected':''}>${h(a.name)}${a.id!=='system'&&!a.detected?'（未检测到）':''}</option>`).join('')}
-      </select>
-    </div>`).join('')}
-    <div class="split" style="margin-top:14px"><h4>已探测与自定义本机应用</h4>${B('tool-add','Plus','添加自定义本地应用','','compact','添加本地应用')}</div>
-    ${apps.filter(a=>a.id!=='system').map(a=>setting(a.name+(a.detected?' · 已就绪':' · 未安装'),a.executable||'未在常见安装路径检测到',!a.builtin?B('tool-del','Trash2','移除应用',a.id,'tiny'):'')).join('')}`;
+   const appOf=id=>apps.find(a=>a.id===id)||{id:'system',name:'系统默认关联程序'};
+   return secHead('文件打开方式')+
+    groupCard((tc.rules||[]).map(r=>{
+      const cur=appOf(r.preferredAppId);
+      return `<div class="tool-rule-row">
+        <div class="grow"><b>${h(r.label)}</b><small>${h(r.extensions.slice(0,8).join(' '))}${r.extensions.length>8?' …':''}</small></div>
+        <button type="button" class="pill-select-btn" ${act('tool-rule-menu',r.id)} data-tool-rule="${h(r.id)}" data-value="${h(r.preferredAppId)}" aria-label="${h(r.label)}打开程序">
+          ${appBrandIcon(cur.id,14)}<span class="clip">${h(cur.name)}</span>${I('ChevronDown',12)}
+        </button>
+      </div>`;
+    }).join(''))+
+    secHead('已探测与自定义应用',B('tool-add','Plus','添加自定义本地应用','','compact','添加应用'))+
+    groupCard(apps.filter(a=>a.id!=='system').map(a=>setting(a.name+(a.detected?' · 已就绪':' · 未安装'),a.executable||'未检测到安装路径',!a.builtin?B('tool-del','Trash2','移除应用',a.id,'tiny'):'')).join(''));
  }
- case 'permissions':return setting('默认工作区',cfg.default_workspace,B('default-dir','FolderOpen','更改默认目录','','outline','更改'))+
-  '<h4>新会话默认工作区模式</h4>'+permissions.map(([v,n,d])=>setting(n,d,B('default-permission',cfg.permission_mode===v?'CircleCheck':'Shield',n,v,cfg.permission_mode===v?'accent':''))).join('')+
-  '<h4>新会话默认统一审批策略</h4>'+approvals.map(([v,n,d])=>setting(n,d,B('default-approval',(cfg.approval_policy||'ask')===v?'CircleCheck':'ShieldCheck',n,v,(cfg.approval_policy||'ask')===v?'accent':''))).join('')+
-  '<p class="hint">可在主聊天输入框的权限菜单一键切换全部 Agent 的权限档位，也可针对单个成员单独覆写；触发审批时会直接在主页面与右下角弹出确认卡片。</p>';
- case 'usage':return usage(s)+usageNote(s.runs[0]?.accounting,true,s.runs[0]?.tasks)+'<h4>当前会话公开用量</h4>'+s.members.map(m=>{
+ case 'permissions':{
+   const apShort={ask:['请求批准','写入或执行命令前先确认'],'auto-edit':['常规自主','工作区内自动放行，越界仍询问'],'full-auto':['完全自主','全程自动执行，不再逐次确认']};
+   return groupCard(setting('默认工作区',cfg.default_workspace,B('default-dir','FolderOpen','更改默认目录','','outline','更改')))+
+    secHead('默认工作区模式')+
+    groupCard(permissions.map(([v,n,d])=>setting(n,d,B('default-permission',cfg.permission_mode===v?'CircleCheck':'Shield',n,v,cfg.permission_mode===v?'accent':''))).join(''))+
+    secHead('默认审批策略')+
+    groupCard(approvals.map(([v,n,d])=>{
+      const [lbl,desc]=apShort[v]||[n,d];
+      return setting(lbl,desc,B('default-approval',(cfg.approval_policy||'ask')===v?'CircleCheck':'ShieldCheck',lbl,v,(cfg.approval_policy||'ask')===v?'accent':''));
+    }).join(''));
+ }
+ case 'usage':return usage(s)+usageNote(s.runs[0]?.accounting,true,s.runs[0]?.tasks)+secHead('当前会话公开用量')+groupCard(s.members.map(m=>{
    const totals=s.tasks().filter(t=>t.member_id===m.id&&t.usage?.totalTokens).map(t=>t.usage.totalTokens);
    return setting(m.name,'',totals.length?totals.reduce((a,b)=>a+b,0).toLocaleString()+' tokens':'<span class="hint">暂无数据</span>');
- }).join('')+'<p class="hint">仅统计引擎返回的用量。上下文占用、缓存折扣与计费口径可能不同。仅当同一项目、请求、附件、主模型及权限有历史直连记录，且双方数据完整时显示对比。上下文仍可能不同。</p>';
- case 'storage':return (s.storage||[]).map(x=>setting(({data:'设置、会话与活动',cache:'浏览器与构建缓存',logs:'运行日志',backups:'迁移备份'})[x.key],x.folder,B('open-storage','FolderOpen','打开目录',x.key,'compact',bytes(x.bytes)))).join('')||'<p>统计中…</p>';
- case 'keys':return [['新建会话','Ctrl + N'],['搜索会话','Ctrl + K'],['设置','Ctrl + ,'],['切换导航栏','Ctrl + B'],['切换活动栏','Ctrl + Shift + A'],['发送',cfg.enter_send?'Enter':'Ctrl + Enter'],['换行','Shift + Enter'],['选择成员','@'],['关闭浮层','Esc']].map(([n,k])=>setting(n,'','<kbd>'+h(k)+'</kbd>')).join('');
- case 'about':return `<div class="about">${logo(84)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>3.1.0 · Windows x64</p><p>连接本地 Agent，分派任务，查看进度与成果。</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
+ }).join(''));
+ case 'storage':return groupCard((s.storage||[]).map(x=>setting(({data:'设置、会话与活动',cache:'浏览器与构建缓存',logs:'运行日志',backups:'迁移备份'})[x.key],x.folder,B('open-storage','FolderOpen','打开目录',x.key,'compact',bytes(x.bytes)))).join('')||'<div class="setting"><span class="hint">统计中…</span></div>');
+ case 'keys':return groupCard([['新建会话','Ctrl + N'],['搜索会话','Ctrl + K'],['选择模型与推理强度','Ctrl + Shift + M'],['设置','Ctrl + ,'],['切换导航栏','Ctrl + B'],['切换活动栏','Ctrl + Shift + A'],['发送',cfg.enter_send?'Enter':'Ctrl + Enter'],['换行','Shift + Enter'],['选择成员','@'],['关闭浮层','Esc']].map(([n,k])=>setting(n,'','<kbd>'+h(k)+'</kbd>')).join(''));
+ case 'about':return `<div class="about">${logo(64)}<h2>${brandName}</h2><p class="muted">Agent 协作室 · Where Agents Work Together</p><p>3.1.0 · Windows x64</p>${B('open-storage','Folder','打开安装目录','root','outline','安装目录')}</div>`;
  }
 }
 export function preferences(s,key) {
@@ -209,9 +280,9 @@ export function connForm(c,kind) {
    <label>输入单价 / 百万 Token<input id="connection-price-in" type="number" step="0.01" min="0" placeholder="可选，如 2.0" value="${h(c?.pricing?.inputPer1M??'')}"></label>
    <label>输出单价 / 百万 Token<input id="connection-price-out" type="number" step="0.01" min="0" placeholder="可选，如 8.0" value="${h(c?.pricing?.outputPer1M??'')}"></label>
    <label>缓存单价 / 百万 Token<input id="connection-price-cache" type="number" step="0.01" min="0" placeholder="可选，默认同输入" value="${h(c?.pricing?.cachePer1M??'')}"></label>
-   <label>计价币种<select id="connection-price-cur" class="review-select"><option value="CNY" ${(c?.pricing?.currency||'CNY')==='CNY'?'selected':''}>CNY (¥)</option><option value="USD" ${c?.pricing?.currency==='USD'?'selected':''}>USD ($)</option></select></label>
+   <label>计价币种<input type="hidden" id="connection-price-cur" value="${h(c?.pricing?.currency||'CNY')}"><div class="seg-switch"><button type="button" class="${(c?.pricing?.currency||'CNY')==='CNY'?'on':''}" ${act('conn-price-cur','CNY')}>CNY ¥</button><button type="button" class="${c?.pricing?.currency==='USD'?'on':''}" ${act('conn-price-cur','USD')}>USD $</button></div></label>
  </div>
- <p class="hint">密钥保存在 Windows 凭据管理器。填写单价后将在「用量与额度 → API 与 Token 消耗」自动汇总费用。</p>`:
+ <p class="hint">密钥保存在 Windows 凭据管理器。</p>`:
  !c?.builtin?(editing?manualFields:`<details id="manual-acp-box" class="manual-acp"><summary>高级：手动填写程序路径与参数</summary><div class="manual-acp-body">${manualFields}<div class="buttons"><button class="primary" type="submit">保存连接</button></div></div></details>`):''}
  ${choices.length?'<h4>新建底层会话时使用</h4>'+choices.map(([v,n])=>`<label class="radio"><input type="radio" name="transport" value="${v}" ${(c.transport||'auto')===v?'checked':''}> ${n}</label>`).join(''):''}
  ${c?.id==='antigravity'?B('login','ExternalLink','启动登录','','compact','登录官方 CLI'):''}

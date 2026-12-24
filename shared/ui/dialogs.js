@@ -1,21 +1,23 @@
-import {permissionMenu,strategyMenu} from './controls.js';
+import {permissionMenu,strategyMenu,approvalMenuItems} from './controls.js';
 import {capability,permissionPresets,effectiveApproval} from '../policy.mjs';
-import {$,$$,act,B,I,row,h,base,avatar,modelFull,levelName,effortLabel,effectiveEffort,checked,textInput,when,label,empty} from './kit.js';
+import {$,$$,act,B,I,row,h,base,avatar,modelFull,levelName,effortLabel,effortShort,effortDesc,isTopEffort,effectiveEffort,checked,textInput,when,label,empty} from './kit.js';
 import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} from './settings.js';
+import {appBrandIcon} from './workbench.js';
 
  const arrow=I('ChevronRight',14);
  const backArrow=I('ChevronLeft',14);
  const triggerKey=el=>el?.dataset?.a?el.dataset.a+':'+(el.dataset.v||''):'';
  export function mountDialogs(s) {
   const layer=$('#modal-layer'),extra=$('#extra-layer'),pop=$('#menu-layer');
-  s.closeMenu=()=>{clearTimeout(s.picking?.hideTimer);if(s.picking)s.picking.subEl=null;pop.replaceChildren();s.menu='';s.menuTrigger='';};
+  s.closeMenu=()=>{clearTimeout(s.picking?.hideTimer);clearTimeout(s.permPop?.hideTimer);if(s.picking)s.picking.subEl=null;if(s.permPop)s.permPop.subEl=null;s.permPop=null;pop.replaceChildren();s.menu='';s.menuTrigger='';};
  s.closeDialog=()=>{
    if(extra.children.length){extra.replaceChildren();s.extraDialog='';return;}
+   s.stopUsagePolling?.();
    layer.replaceChildren();s.modal='';s.returnFocus?.focus?.({preventScroll:true});
  };
  s.closeAll=()=>{s.closeMenu();extra.replaceChildren();s.extraDialog='';s.closeDialog();};
  s.dialog=(name,title,body,opt={})=>{
-   s.closeMenu();
+   if(!opt.keepMenu) s.closeMenu();
    if(!opt.keep)$('#toast')?.classList.remove('show');
    const box=opt.extra?extra:layer;
    if(!s.modal)s.returnFocus=document.activeElement;
@@ -49,33 +51,97 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
    s.onRename=fn;
    s.dialog('rename',title,`<form id="rename-form">${textInput('rename',title,value)}<div class="buttons"><button type="submit" class="primary">保存</button></div></form>`,{extra:!!s.modal,focus:'#rename'});
  };
- s.prefs=(key='general')=>{
+ s.prefs=(key='general',opt={})=>{
    if(s.plugin)return s.api('desktop',{id:s.id,settings:'connections'}).catch(s.fail);
    const keep=s.modal==='prefs'&&s.prefKey===key;
    s.prefKey=key;
-   s.dialog('prefs-window','',preferences(s,key),{keep});
+   if(key!=='usage') s.stopUsagePolling?.();
+   s.dialog('prefs-window','',preferences(s,key),{keep,keepMenu:!!opt.keepMenu});
    s.modal='prefs';
    if(key==='storage'&&!s.storage)s.api('storage').then(data=>{s.storage=data;if(s.modal==='prefs'&&s.prefKey==='storage')s.prefs('storage');}).catch(s.fail);
    if(key==='tools'&&!s.localTools)s.api('tools.list').then(data=>{s.localTools=data;if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');}).catch(s.fail);
-   if(key==='usage'&&!s.usageRequested)s.refreshUsage().catch(s.fail);
+   if(key==='playbooks'&&!s.playbooksLoaded){s.playbooksLoaded=true;s.api('playbooks.list').then(data=>{s.playbooks=data;if(s.modal==='prefs'&&s.prefKey==='playbooks')s.prefs('playbooks');}).catch(e=>{s.playbooksLoaded=false;s.fail(e);});}
+   if(key==='usage'&&!keep) s.startUsagePolling?.();
  };
- s.refreshUsage=async(force=false)=>{
+ s.stopUsagePolling=()=>{
+   if(s.usagePollTimer){clearInterval(s.usagePollTimer);s.usagePollTimer=null;}
+ };
+ s.startUsagePolling=()=>{
+   s.stopUsagePolling();
+   s.refreshUsage(true,{silent:true}).catch(()=>{});
+   s.usagePollTimer=setInterval(()=>{
+     const active=s.modal==='usage'||(s.modal==='prefs'&&s.prefKey==='usage');
+     if(!active){s.stopUsagePolling();return;}
+     if(!document.hidden&&!s.usageLoading) s.refreshUsage(true,{silent:true}).catch(()=>{});
+   },30000);
+ };
+ s.refreshUsage=async(force=false,{silent=false}={})=>{
+   if(s.usageLoading)return;
    s.usageRequested=true;s.usageLoading=true;
-   if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
-   if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
+   if(!silent){
+     if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
+     if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
+   }
    try{
      const result=await s.api('usage',{force,range:s.ledgerRange||'week'});
      s.usage=result.items||[];
      s.usageDetail=result;
+     s.usageUpdatedAt=Date.now();
      if(result.ledger?.range===(s.ledgerRange||'week'))s.ledger=result.ledger;
    }finally{
      s.usageLoading=false;
      if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
      if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
-     s.compose();
+     s.drawNav();s.compose();
    }
  };
- s.showMembers=()=>{
+ s.syncPlaybookDraft=()=>{
+   const d=s.pbDraft;if(!d)return;
+   const nameEl=$('#pb-ed-name'),descEl=$('#pb-ed-desc');
+   if(nameEl) d.name=nameEl.value;
+   if(descEl) d.description=descEl.value;
+   $$('.pb-step-card').forEach((card,i)=>{
+     if(!d.steps[i])return;
+     d.steps[i].title=$('.pb-st-title',card)?.value??d.steps[i].title;
+     d.steps[i].role=$('.pb-st-role',card)?.value??d.steps[i].role;
+     d.steps[i].expected_artifact=$('.pb-st-art',card)?.value??d.steps[i].expected_artifact;
+     d.steps[i].instruction=$('.pb-st-inst',card)?.value??d.steps[i].instruction;
+   });
+ };
+ s.drawPlaybookEditor=(keep=false)=>{
+   const d=s.pbDraft;if(!d)return;
+   const cats=[['custom','自定义'],['research','调研'],['media','音视频'],['document','文档'],['code','开发']];
+   const vmodes=[['human','人工审阅'],['command','命令检验'],['none','直接交付']];
+   const stepsHtml=d.steps.map((st,i)=>`<div class="pb-step-card">
+     <div class="pb-step-head"><span>步骤 ${i+1}</span><span class="grow"></span>
+       ${i>0?B('pb-step-up','ChevronUp','上移步骤',String(i),'tiny','',13):''}
+       ${i<d.steps.length-1?B('pb-step-down','ChevronDown','下移步骤',String(i),'tiny','',13):''}
+       ${d.steps.length>1?B('pb-step-del','Trash2','删除步骤',String(i),'tiny','',13):''}
+     </div>
+     <div class="pb-step-row">
+       <input class="pb-st-title" placeholder="步骤标题（如：资料调研与汇总）" value="${h(st.title)}">
+       <input class="pb-st-role" placeholder="建议角色" value="${h(st.role)}">
+     </div>
+     <div class="pb-step-row2">
+       <input class="pb-st-art" placeholder="预期产物路径或文件名（可选）" value="${h(st.expected_artifact)}">
+       <div class="wb-tabs">${vmodes.map(([k,n])=>`<button type="button" class="wb-tab ${st.verify_mode===k?'on':''}" ${act('pb-set-verify',`${i}:${k}`)}>${n}</button>`).join('')}</div>
+     </div>
+     <textarea class="pb-st-inst" placeholder="具体要求与交接说明…">${h(st.instruction)}</textarea>
+   </div>`).join('');
+   s.dialog('playbook-editor',d.id?'编辑自定义剧本':'新建自定义剧本',
+     `<div class="pb-edit-head">
+       <label style="margin:0">剧本名称${textInput('pb-ed-name','如：周报整理与发布流程',d.name)}</label>
+       <div class="pb-cat-row"><small style="color:var(--muted);font-size:12px">分类</small>
+         <div class="wb-filters">${cats.map(([k,n])=>`<button type="button" class="wb-chip ${d.category===k?'on':''}" ${act('pb-set-cat',k)}>${n}</button>`).join('')}</div>
+       </div>
+     </div>
+     <label style="margin-bottom:10px">简短说明（可选）${textInput('pb-ed-desc','适用场景或协作说明',d.description)}</label>
+     <div class="pb-step-list">${stepsHtml}</div>
+     ${d.steps.length<8?`<button type="button" class="pb-add-step" ${act('pb-step-add')}>${I('Plus',14)}<span>添加协作步骤（${d.steps.length}/8）</span></button>`:''}
+     <div class="buttons">${B('close-dialog','','取消','','outline','取消')}${B('pb-save','Check','保存剧本','','primary','保存剧本')}</div>`,
+     {extra:true,keep,focus:keep?'':'#pb-ed-name'});
+ };
+ s.showMembers=(opt={})=>{
    s.dialog('members','本次会话成员',`<div class="member-list">${s.members.map(p=>{
      const c=s.conn(p),lead=s.thread.lead_id===p.id;
      return `<div class="member-line">${avatar(p,30,s)}
@@ -85,95 +151,211 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
        </div>${B('mention','AtSign','直接提及',p.id)+B('member-more','Ellipsis','成员操作',p.id)}</div>`;
    }).join('')}</div>
    ${s.busy?'<p class="hint">当前轮沿用开始时的成员和模型。修改从下一轮生效。</p>':''}
-   <div class="split">${B('add-member','Plus','添加成员','','outline','添加成员')}${B('connections','Plug','管理连接','','compact','管理连接')}</div>`);
+   <div class="split">${B('add-member','Plus','添加成员','','outline','添加成员')}${B('connections','Plug','管理连接','','compact','管理连接')}</div>`,{keep:!!opt.keepMenu,keepMenu:!!opt.keepMenu});
  };
- s.changeMember=async(op,redraw=true)=>{
+ s.changeMember=async(op,redraw=true,keepMenu=false)=>{
    const thread=await s.api('member',{id:s.id,...op});
    s.refreshThreads(thread);
-   if(redraw)s.showMembers();
+   if(redraw)s.showMembers({keepMenu});
    if(s.busy && ['lead','update','remove'].includes(op.action))s.notice('修改将在下一轮生效');
  };
  s.models=(el,p,c,isDefault=false)=>{
    if(!c||c.disabled)return s.notice('请先恢复该连接');
-   clearTimeout(s.picking?.hideTimer);
    const list=c.models||[];
-   const curEffort=effectiveEffort(p,c);
-   const listHtml=`<h5>${h(c.name)} · 可用模型</h5>
-    <div class="model-scroll">${list.map((m,i)=>{
-      const active=m.id===p?.model,hasLevels=!!m.levels?.length;
-      return `<button type="button" class="model-item ${active?'active-model':''}" ${act('model-item',i)} data-idx="${i}" title="${h(m.id)}">${avatar(c,17,s)}<span class="clip grow">${h(m.name||m.id)}</span>${active&&curEffort?'<small class="cur-effort">'+h(effortLabel(m,curEffort))+'</small>':''}${checked(active)}${hasLevels?arrow:''}</button>`;
-    }).join('')||'<p class="hint">没有可用模型，请先在设置中检测连接。</p>'}</div>
-    ${row('connections','SlidersHorizontal','管理连接')+(!isDefault&&['codex','antigravity'].includes(c.kind)?row('usage','Activity','查看剩余额度'):'')}`;
-   const menu=s.pop(el,listHtml,'model-pop','models');
-   s.picking={p,c,isDefault,anchorEl:el,mainEl:menu,subEl:null,hoverIdx:-1,hideTimer:null,narrowMode:false,listHtml};
-   s.bindModelMenuEvents();
+   const curModel=list.find(m=>m.id===p?.model)||list[0]||null;
+   const anchorRect=el?.getBoundingClientRect()||{left:20,top:40,bottom:60,right:40};
+   s.picking={p:{...p},c,isDefault,anchorEl:el,anchorRect,mainEl:null,model:curModel,mode:'effort'};
+   if(curModel?.levels?.length) s.renderModelPicker('effort');
+   else s.renderModelPicker('list');
  };
- s.bindModelMenuEvents=()=>{
-   const pk=s.picking;if(!pk?.mainEl)return;
-   const clearHide=()=>{clearTimeout(pk.hideTimer);pk.hideTimer=null;};
-   const scheduleHide=()=>{clearHide();pk.hideTimer=setTimeout(()=>s.hideEffortSub(),150);};
-   const scroll=$('.model-scroll',pk.mainEl);
-   scroll?.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')scheduleHide();});
-   for(const b of $$('.model-item',pk.mainEl)){
-     b.onpointerenter=e=>{
-       if(e.pointerType!=='mouse'||innerWidth<=540)return;
-       clearHide();
-       const idx=+b.dataset.v;
-       const m=pk.c.models?.[idx];
-       if(m?.levels?.length) s.showEffortSub(idx,b);
-       else{pk.hoverIdx=idx;pk.model=m;s.hideEffortSub(false);$$('.model-item',pk.mainEl).forEach((n,i)=>n.classList.toggle('hovered',i===idx));}
-     };
-   }
-   for(const r of $$('.model-pop > .row',pk.mainEl)){
-     r.onpointerenter=e=>{if(e.pointerType==='mouse'){clearHide();s.hideEffortSub();}};
-   }
+ s.placeModelPop=(menu,anchorEl,fallbackRect)=>{
+   const r=(anchorEl?.isConnected?anchorEl.getBoundingClientRect():fallbackRect)||{left:20,top:40,bottom:60,right:40};
+   const mw=menu.offsetWidth||236,mh=menu.offsetHeight||106;
+   const x=Math.max(8,Math.min(innerWidth-mw-8,Math.min(r.left,r.right-mw/5)));
+   const above=r.top>innerHeight*.52&&r.top>mh+8;
+   const y=Math.max(8,Math.min(innerHeight-mh-8,above?r.top-mh-6:r.bottom+6));
+   Object.assign(menu.style,{left:x+'px',top:y+'px'});
  };
- s.hideEffortSub=(clearHover=true)=>{
-   const pk=s.picking;if(!pk)return;
-   clearTimeout(pk.hideTimer);pk.hideTimer=null;
-   if(pk.subEl){pk.subEl.remove();pk.subEl=null;}
-   if(clearHover&&pk.mainEl)$$ ('.model-item',pk.mainEl).forEach(n=>n.classList.remove('hovered'));
- };
- s.effortRowsHtml=m=>{
+ s.effortSliderHtml=m=>{
    const {p,c}=s.picking;
-   const cur=p?.model===m.id?effectiveEffort(p,c):'';
-   return (m.levels||[]).map(v=>{
-     const isCur=!!cur&&v===cur;
-     return `<button type="button" class="row effort-item ${isCur?'chosen':''}" ${act('level',v)}><span class="grow clip">${h(effortLabel(m,v))}</span>${checked(isCur)}</button>`;
-   }).join('');
+   const levels=m.levels||[];
+   const cur=p?.model===m.id?effectiveEffort(p,c):(m.defaultLevel&&levels.includes(m.defaultLevel)?m.defaultLevel:levels[0]);
+   const idx=Math.max(0,levels.indexOf(cur));
+   const frac=levels.length>1?idx/(levels.length-1):1;
+   const thumbLeft=`calc(14px + (100% - 28px) * ${frac})`;
+   const fillWidth=`calc(28px + (100% - 28px) * ${frac})`;
+   const ultra=isTopEffort(m,levels[idx]);
+   return `<div class="effort-top-bar">
+       <button type="button" class="effort-model-switch" ${act('model-open-list')} data-tip="切换模型">
+         <span class="effort-level-title" id="effort-cur-label">${h(effortLabel(m,levels[idx]))}</span>
+         <span class="effort-model-sub"><span class="clip">${h(m.name||m.id)}</span>${I('ChevronRight',11)}</span>
+       </button>
+       <div class="effort-warn-note" id="effort-warn-note">使用额度消耗更快</div>
+     </div>
+     <div class="effort-pill-row">
+       <div class="effort-pill-track">
+         <div class="effort-pill-fill" style="width:${fillWidth}"><div class="effort-pill-stars"></div></div>
+         <div class="effort-pill-dots">${levels.map((v,i)=>`<button type="button" class="effort-dot-btn ${i===idx?'active':i<idx?'passed':''}" ${act('level',v)} data-idx="${i}" data-tip="${h(effortLabel(m,v))}"><i></i></button>`).join('')}</div>
+         <div class="effort-pill-thumb" style="left:${thumbLeft}"></div>
+         <input type="range" class="effort-range" min="0" max="${Math.max(0,levels.length-1)}" step="1" value="${idx}" aria-label="推理强度">
+       </div>
+       ${levels.length>=2?`<button type="button" class="effort-max-btn ${ultra?'on':''}" ${act('effort-max')} data-tip="切换最高强度（${h(effortLabel(m,levels.at(-1)))}）">${I('Infinity',13)}</button>`:''}
+     </div>`;
  };
- s.showEffortSub=(index,itemEl)=>{
-   const pk=s.picking;if(!pk?.mainEl)return;
-   const m=pk.c.models?.[index];if(!m?.levels?.length){s.hideEffortSub();return;}
-   pk.model=m;pk.hoverIdx=index;
-   $$('.model-item',pk.mainEl).forEach((b,i)=>b.classList.toggle('hovered',i===index));
-   let sub=pk.subEl;
+ s.modelListHtml=()=>{
+   const {p,c,isDefault}=s.picking;
+   const list=c.models||[];
+   return `<h5>${h(c.name)}</h5>
+    <div class="model-scroll">${list.map((m,i)=>{
+      const active=m.id===p?.model;
+      const eff=active?effectiveEffort(p,c):'';
+      const ultra=active&&isTopEffort(m,eff);
+      return `<button type="button" class="model-item ${active?'active-model':''}" ${act('model-item',i)} data-idx="${i}" data-tip="${h(m.id)}">${avatar(c,17,s)}<span class="clip grow">${h(m.name||m.id)}</span>${active&&eff?`<small class="cur-effort ${ultra?'ultra':''}">${h(effortLabel(m,eff))}</small>`:''}${checked(active)}</button>`;
+    }).join('')||'<p class="hint">暂无可用模型</p>'}</div>
+    ${row('connections','SlidersHorizontal','管理连接')+(!isDefault&&['codex','antigravity'].includes(c.kind)?row('usage','Activity','查看额度'):'')}`;
+ };
+ s.renderModelPicker=mode=>{
+   const pk=s.picking;if(!pk)return;
+   pk.mode=mode;
+   const isEffort=mode==='effort'&&pk.model?.levels?.length;
+   const cls=isEffort?'effort-pop':'model-pop';
+   const html=isEffort?s.effortSliderHtml(pk.model):s.modelListHtml();
+   const menu=s.pop(pk.anchorEl?.isConnected?pk.anchorEl:null,html,cls,'models');
+   pk.mainEl=menu;
+   if(isEffort) s.bindEffortSlider(menu,pk.model,false);
+   s.placeModelPop(menu,pk.anchorEl,pk.anchorRect);
+ };
+ s.syncEffortSliderVisual=(scope,m,idx)=>{
+   const levels=m?.levels||[];
+   const i=Math.max(0,Math.min(levels.length-1,idx));
+   const v=levels[i];
+   const frac=levels.length>1?i/(levels.length-1):1;
+   const ultra=isTopEffort(m,v);
+   scope.classList.toggle('is-ultra',ultra);
+   const fill=$('.effort-pill-fill',scope), thumb=$('.effort-pill-thumb',scope), range=$('.effort-range',scope), maxBtn=$('.effort-max-btn',scope);
+   if(fill) fill.style.width=`calc(28px + (100% - 28px) * ${frac})`;
+   if(thumb) thumb.style.left=`calc(14px + (100% - 28px) * ${frac})`;
+   if(range && Number(range.value)!==i) range.value=String(i);
+   if(maxBtn) maxBtn.classList.toggle('on',ultra);
+   const title=$('#effort-cur-label',scope);
+   if(title) title.textContent=effortLabel(m,v);
+   $$('.effort-dot-btn',scope).forEach((el,k)=>{
+     el.classList.toggle('active',k===i);
+     el.classList.toggle('passed',k<i);
+   });
+ };
+ s.bindEffortSlider=(scope,m,closeOnCommit=false)=>{
+   const range=$('.effort-range',scope), track=$('.effort-pill-track',scope);
+   if(!range||!track) return;
+   const levels=m.levels||[];
+   const initIdx=Number(range.value)||0;
+   scope.classList.toggle('is-ultra',isTopEffort(m,levels[initIdx]));
+   range.oninput=()=>s.syncEffortSliderVisual(scope,m,Number(range.value));
+   range.onchange=()=>{
+     const v=levels[Number(range.value)];
+     if(v!==undefined) s.applyEffortLevel(v,{keepOpen:!closeOnCommit});
+   };
+   const idxFromX=clientX=>{
+     const r=track.getBoundingClientRect();
+     const usable=Math.max(1,r.width-28);
+     const frac=Math.max(0,Math.min(1,(clientX-r.left-14)/usable));
+     return Math.round(frac*(levels.length-1));
+   };
+   let drag=null;
+   track.onpointerdown=e=>{
+     if(e.button!==0||levels.length<2)return;
+     const onDot=!!e.target.closest('.effort-dot-btn');
+     drag={id:e.pointerId,startX:e.clientX,onDot,moved:false,idx:Number(range.value)||0};
+     if(!onDot) {
+       const idx=idxFromX(e.clientX);
+       drag.idx=idx;
+       s.syncEffortSliderVisual(scope,m,idx);
+       track.classList.add('dragging');
+       track.setPointerCapture?.(e.pointerId);
+     }
+   };
+   track.onpointermove=e=>{
+     if(!drag||drag.id!==e.pointerId)return;
+     if(!drag.moved && Math.abs(e.clientX-drag.startX)>=5) {
+       drag.moved=true;
+       track.classList.add('dragging');
+       track.setPointerCapture?.(e.pointerId);
+     }
+     if(drag.moved||!drag.onDot) {
+       const idx=idxFromX(e.clientX);
+       if(idx!==drag.idx){drag.idx=idx;s.syncEffortSliderVisual(scope,m,idx);}
+     }
+   };
+   const finish=e=>{
+     if(!drag||drag.id!==e.pointerId)return;
+     const cur=drag;drag=null;
+     track.classList.remove('dragging');
+     if(cur.moved||!cur.onDot) {
+       const v=levels[cur.idx];
+       if(v!==undefined) s.applyEffortLevel(v,{keepOpen:!closeOnCommit});
+     }
+   };
+   track.onpointerup=finish;
+   track.onpointercancel=()=>{drag=null;track.classList.remove('dragging');};
+ };
+ s.applyEffortLevel=async(effort,{keepOpen=true}={})=>{
+   const pk=s.picking;if(!pk?.model)return;
+   const {p,c,isDefault,model}=pk;
+   pk.p={...p,model:model.id,effort};
+   if(keepOpen && pk.mainEl && pk.mode==='effort') {
+     const idx=(model.levels||[]).indexOf(effort);
+     if(idx>=0) s.syncEffortSliderVisual(pk.mainEl,model,idx);
+   } else if(!keepOpen) {
+     s.closeMenu();
+   }
+   if(isDefault){await s.api('connection.save',{connection:{id:c.id,defaultModel:model.id,defaultEffort:effort}});await s.reload();s.prefs('connections',{keepMenu:keepOpen});}
+   else await s.changeMember({action:'update',member_id:p.id,model:model.id,effort},s.modal==='members',keepOpen);
+ };
+ s.hidePermSub=()=>{
+   const pp=s.permPop;if(!pp)return;
+   clearTimeout(pp.hideTimer);pp.hideTimer=null;
+   if(pp.subEl){pp.subEl.remove();pp.subEl=null;}
+   if(pp.mainEl)$$ ('.perm-member-row',pp.mainEl).forEach(n=>n.classList.remove('hovered'));
+ };
+ s.showPermSub=(memberId,rowEl)=>{
+   const pp=s.permPop;if(!pp?.mainEl)return;
+   const m=s.members.find(x=>x.id===memberId);if(!m)return;
+   pp.memberId=memberId;
+   $$('.perm-member-row',pp.mainEl).forEach(n=>n.classList.toggle('hovered',n.dataset.member===memberId));
+   let sub=pp.subEl;
    if(!sub){
      sub=document.createElement('div');
-     sub.className='popover effort-pop';
+     sub.className='popover perm-sub-pop';
      sub.setAttribute('role','menu');
-     sub.onpointerenter=()=>{clearTimeout(pk.hideTimer);pk.hideTimer=null;};
-     sub.onpointerleave=e=>{if(e.pointerType==='mouse'){clearTimeout(pk.hideTimer);pk.hideTimer=setTimeout(()=>s.hideEffortSub(),150);}};
+     sub.onpointerenter=()=>{clearTimeout(pp.hideTimer);pp.hideTimer=null;};
+     sub.onpointerleave=e=>{if(e.pointerType==='mouse'){clearTimeout(pp.hideTimer);pp.hideTimer=setTimeout(()=>s.hidePermSub(),200);}};
      pop.appendChild(sub);
-     pk.subEl=sub;
+     pp.subEl=sub;
    }
-   sub.innerHTML=`<h5>推理强度</h5>${s.effortRowsHtml(m)}`;
-   const mr=pk.mainEl.getBoundingClientRect();
-   const br=(itemEl||$$('.model-item',pk.mainEl)[index])?.getBoundingClientRect()||mr;
-   const sw=sub.offsetWidth||180,sh=sub.offsetHeight||160;
-   const rightX=mr.right+6,leftX=mr.left-sw-6;
+   const cur=m.approval_policy||'inherit';
+   sub.innerHTML=`<h5>${h(m.name)}</h5>`+approvalMenuItems.map(([k,lbl])=>`<button type="button" class="row" ${act('set-member-approval',`${memberId}|${k}`)}><span class="grow">${h(lbl)}</span>${checked(cur===k)}</button>`).join('');
+   const mr=pp.mainEl.getBoundingClientRect();
+   const br=rowEl?.getBoundingClientRect()||mr;
+   const sw=sub.offsetWidth||182,sh=sub.offsetHeight||176;
+   const rightX=mr.right+4,leftX=mr.left-sw-4;
    const x=rightX+sw<=innerWidth-8?rightX:leftX>=8?leftX:Math.max(8,innerWidth-sw-8);
-   const y=Math.max(8,Math.min(innerHeight-sh-8,br.top-6));
+   const y=Math.max(8,Math.min(innerHeight-sh-8,br.top-8));
    Object.assign(sub.style,{left:x+'px',top:y+'px'});
  };
- s.showEffortInline=index=>{
-   const pk=s.picking;if(!pk?.mainEl)return;
-   const m=pk.c.models?.[index];if(!m?.levels?.length)return;
-   pk.model=m;pk.hoverIdx=index;pk.narrowMode=true;
-   s.hideEffortSub();
-   pk.mainEl.innerHTML=`<button type="button" class="row model-back" ${act('model-back')}>${backArrow}<span class="grow clip">${h(m.name||m.id)}</span></button><hr><h5>推理强度</h5><div class="model-scroll">${s.effortRowsHtml(m)}</div>`;
-   const mr=pk.mainEl.getBoundingClientRect();
-   if(mr.bottom>innerHeight-8)pk.mainEl.style.top=Math.max(8,innerHeight-pk.mainEl.offsetHeight-8)+'px';
+ s.openPermissionMenu=el=>{
+   const menu=s.pop(el,permissionMenu(s),'permission','permission');
+   s.permPop={mainEl:menu,subEl:null,hideTimer:null,memberId:''};
+   const bind=()=>{
+     const pp=s.permPop;if(!pp?.mainEl)return;
+     for(const b of $$('.perm-member-row',pp.mainEl)){
+       if(b.disabled)continue;
+       b.onpointerenter=e=>{if(e.pointerType==='mouse'){clearTimeout(pp.hideTimer);s.showPermSub(b.dataset.member,b);}};
+     }
+     for(const r of $$('.permission > .row, .perm-mode-chip',pp.mainEl)){
+       r.onpointerenter=e=>{if(e.pointerType==='mouse'){clearTimeout(pp.hideTimer);pp.hideTimer=setTimeout(()=>s.hidePermSub(),120);}};
+     }
+   };
+   bind();
  };
  s.saveConfig=async patch=>{s.config=await s.api('config',patch);s.applyTheme();s.compose();if(s.modal==='prefs')s.prefs(s.prefKey);};
  s.saveConnection=async form=>{
@@ -210,26 +392,6 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
    };
    s.runDiscover({query:''}).catch(s.fail);
  };
- pop.addEventListener('change',async e=>{
-   const sel=e.target.closest('select[data-member-approval]');
-   if(!sel||!s.id)return;
-   const member_id=sel.dataset.memberApproval;
-   const approval_policy=sel.value||'inherit';
-   try{
-     await s.changeMember({action:'update',member_id,approval_policy},false);
-     const menu=$('.popover.permission');
-     if(menu) menu.innerHTML=permissionMenu(s);
-     s.notice('已更新该成员权限策略');
-   }catch(err){s.fail(err);}
- });
- layer.addEventListener('change',async e=>{
-   const ruleSel=e.target.closest('select[data-tool-rule]');
-   if(!ruleSel)return;
-   try{
-     s.localTools=await s.api('tools.save',{overrides:{[ruleSel.dataset.toolRule]:ruleSel.value}});
-     s.notice('已更新默认本地打开器');
-   }catch(err){s.fail(err);}
- });
  for(const [key]of settings)s.a['prefs-'+key]=()=>s.prefs(key);
  for(const theme of ['light','dark','system'])s.a['theme-'+theme]=()=>s.saveConfig({theme});
  Object.assign(s.a,{
@@ -250,24 +412,35 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
   'remove-member':id=>s.confirm('移出成员','该成员的历史任务和回复会保留。','移出',()=>s.changeMember({action:'remove',member_id:id})),
   'member-model':(id,el)=>{const p=s.members.find(m=>m.id===id);s.models(el,p,s.conn(p));},
   model:async(id,el)=>{if(!s.id){await s.ensure();el=$('[data-a=model]');}s.models(el,s.lead,s.conn(s.lead));},
-  'model-item':(index,el)=>{
-    const idx=+index,m=s.picking?.c?.models?.[idx];
+  'model-open-list':()=>s.renderModelPicker('list'),
+  'model-item':async index=>{
+    const pk=s.picking;
+    const m=pk?.c?.models?.[+index];
     if(!m)return;
-    s.picking.model=m;
-    if(!m.levels?.length)return s.a.level('');
-    if(innerWidth>540)s.showEffortSub(idx,el);
-    else s.showEffortInline(idx);
+    pk.model=m;
+    if(!m.levels?.length) return s.applyEffortLevel('',{keepOpen:false});
+    const nextEff=pk.p?.model===m.id?effectiveEffort(pk.p,pk.c):(m.defaultLevel&&m.levels.includes(m.defaultLevel)?m.defaultLevel:m.levels[0]);
+    pk.p={...pk.p,model:m.id,effort:nextEff};
+    s.renderModelPicker('effort');
+    await s.applyEffortLevel(nextEff,{keepOpen:true});
   },
-  'model-back':()=>{
-    const pk=s.picking;if(!pk?.mainEl)return;
-    pk.narrowMode=false;
-    pk.mainEl.innerHTML=pk.listHtml;
-    s.bindModelMenuEvents();
+  'model-back':()=>s.renderModelPicker('effort'),
+  level:async effort=>s.applyEffortLevel(effort,{keepOpen:true}),
+  'effort-low':()=>{
+    const lv=s.picking?.model?.levels;
+    if(lv?.length) return s.applyEffortLevel(lv[0],{keepOpen:true});
   },
-  level:async effort=>{
-    const {p,c,isDefault,model}=s.picking;s.closeMenu();
-    if(isDefault){await s.api('connection.save',{connection:{id:c.id,defaultModel:model.id,defaultEffort:effort}});await s.reload();s.prefs('connections');}
-    else await s.changeMember({action:'update',member_id:p.id,model:model.id,effort},s.modal==='members');
+  'effort-reset':()=>{
+    const m=s.picking?.model;if(!m?.levels?.length)return;
+    const def=m.defaultLevel&&m.levels.includes(m.defaultLevel)?m.defaultLevel:m.levels[Math.floor(m.levels.length/2)];
+    return s.applyEffortLevel(def,{keepOpen:true});
+  },
+  'effort-max':()=>{
+    const m=s.picking?.model;if(!m?.levels?.length)return;
+    const top=m.levels.at(-1);
+    const cur=s.picking?.p?.model===m.id?s.picking.p.effort:'';
+    const next=cur===top?(m.defaultLevel&&m.levels.includes(m.defaultLevel)?m.defaultLevel:m.levels[Math.max(0,m.levels.length-2)]):top;
+    return s.applyEffortLevel(next,{keepOpen:true});
   },
   settings:()=>s.prefs(),connections:()=>s.prefs('connections'),
   'refresh-model':async id=>{
@@ -326,12 +499,12 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
   'restore-conn':async id=>{await s.api('connection.save',{connection:{id,disabled:false}});await s.reload();s.prefs('connections');},
   login:()=>s.api('login'),
   switch:v=>s.saveConfig({[v]:!s.config[v]}),
-  'restore-width':()=>{s.save('left',236);s.save('right',384);s.layout();},
+  'restore-width':()=>{s.save('left',226);s.save('right',364);s.layout();},
   'open-storage':folder=>s.api('system.open',{folder}),
-  usage:()=>{s.dialog('usage','多 Agent 额度与 API 消耗',usage(s));if(!s.usageRequested)s.refreshUsage().catch(s.fail);},
-  'reload-usage':()=>s.refreshUsage(true),
+  usage:()=>{s.dialog('usage','多 Agent 额度与 API 消耗',usage(s));s.startUsagePolling();},
   'usage-tab':tab=>{
     s.usageTab=tab;
+    if(tab==='ledger') s.api('usage.ledger',{range:s.ledgerRange||'week'}).then(ledger=>{s.ledger=ledger;if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});}).catch(()=>{});
     if(s.modal==='prefs'&&s.prefKey==='usage')s.prefs('usage');
     if(s.modal==='usage')s.dialog('usage','多 Agent 额度与 API 消耗',usage(s),{keep:true});
   },
@@ -368,18 +541,104 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
     if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');
     s.notice('已移除自定义应用');
   },
+  'tool-rule-menu':(ruleId,el)=>{
+    const tc=s.localTools||{apps:[],rules:[]};
+    const rule=(tc.rules||[]).find(r=>r.id===ruleId);
+    if(!rule)return;
+    s.pop(el,'<h5>选择默认打开程序</h5>'+(tc.apps||[]).map(a=>`<button type="button" class="row opener-menu-row" ${act('tool-rule-pick',`${ruleId}|${a.id}`)}>${appBrandIcon(a.id,15)}<span class="grow clip">${h(a.name)}${a.id!=='system'&&!a.detected?' · 未检测':''}</span>${checked(rule.preferredAppId===a.id)}</button>`).join(''));
+  },
+  'tool-rule-pick':async v=>{
+    const [ruleId,appId]=String(v||'').split('|');
+    if(!ruleId||!appId)return;
+    s.localTools=await s.api('tools.save',{overrides:{[ruleId]:appId}});
+    if(s.modal==='prefs'&&s.prefKey==='tools')s.prefs('tools');
+    s.notice('已更新默认打开程序');
+  },
+  'conn-price-cur':(cur,el)=>{
+    const hid=$('#connection-price-cur');
+    if(hid) hid.value=cur||'CNY';
+    const box=el?.closest('.seg-switch');
+    if(box) $$('button',box).forEach(b=>b.classList.toggle('on',b.dataset.v===cur));
+  },
   playbooks:async()=>{
     const list=await s.api('playbooks.list');
     s.playbooks=list;
-    s.dialog('playbooks','协作剧本模板',
-      `<p class="hint">选择一套结构化协作模板并输入本次主题，一键填入多 Agent 分工与验收指令。</p>
-      <label>本次任务主题（可选）${textInput('pb-topic','如：撰写 2026 Q4 行业分析报告 / 制作 60 秒产品介绍视频')}</label>
-      <div style="margin-top:10px">${list.map(pb=>`<div class="pb-card">
-        <div class="pb-card-head"><strong>${h(pb.name)}</strong><span class="grow"></span>${!pb.builtin?B('pb-del','Trash2','删除剧本',pb.id,'tiny','',13):''}${B('pb-use','ArrowUp','套用此剧本到输入框',pb.id,'outline compact','套用剧本',13)}</div>
+    const catNames={research:'调研',media:'音视频',document:'文档',code:'开发',custom:'自定义'};
+    const hasHiddenOrMod=list.filter(x=>x.builtin&&!x.modified).length<4;
+    s.dialog('playbooks','协作剧本',
+      `<div class="pb-top-bar"><div class="grow">${textInput('pb-topic','输入本次任务主题（可选）')}</div>${B('pb-new','Plus','新建剧本','','primary compact','新建',14)}</div>
+      <div style="margin-top:8px">${list.length?list.map(pb=>`<div class="pb-card">
+        <div class="pb-card-head"><strong>${h(pb.name)}</strong><span class="pb-tag ${pb.builtin&&!pb.modified?'':'custom'}">${h(pb.builtin&&!pb.modified?(catNames[pb.category]||'内置'):'自定义')}</span><span class="grow"></span>
+          ${B('pb-edit','Pencil','编辑剧本',pb.id,'tiny','',13)}
+          ${B('pb-del','Trash2','删除剧本',pb.id,'tiny','',13)}
+          ${B('pb-use','ArrowUp','套用到输入框',pb.id,'outline compact','套用',13)}</div>
         ${pb.description&&!pb.description.includes('→')?`<p>${h(pb.description)}</p>`:''}
         <div class="pb-steps-mini">${(pb.steps||[]).map((st,i)=>`<span>${i+1}. ${h(st.title)}</span>`).join('')}</div>
-      </div>`).join('')}</div>`,
+      </div>`).join(''):empty('BookOpen','暂无协作剧本','点击右上角「新建」创建，或恢复默认剧本')}</div>
+      ${hasHiddenOrMod?`<div class="buttons" style="margin-top:10px">${B('pb-restore','RotateCcw','恢复默认内置剧本','','compact','恢复默认剧本',13)}</div>`:''}`,
       {focus:'#pb-topic'});
+  },
+  'pb-new':()=>{
+    s.pbDraft={id:'',name:'',category:'custom',description:'',steps:[
+      {title:'拆解任务与资料准备',role:'主控/调研',instruction:'梳理目标约束并汇总输入材料与参考要点',expected_artifact:'',verify_mode:'human'},
+      {title:'执行与交叉核验交付',role:'执行与审阅',instruction:'完成核心产出并由主控核对质量后统一交付',expected_artifact:'',verify_mode:'human'},
+    ]};
+    s.drawPlaybookEditor();
+  },
+  'pb-edit':pbId=>{
+    const pb=(s.playbooks||[]).find(x=>x.id===pbId);if(!pb)return;
+    s.pbDraft={id:pb.id,name:pb.name||'',category:pb.category||'custom',description:pb.description||'',steps:(pb.steps||[]).map(st=>({...st}))};
+    s.drawPlaybookEditor();
+  },
+  'pb-clone':pbId=>{
+    const pb=(s.playbooks||[]).find(x=>x.id===pbId);if(!pb)return;
+    s.pbDraft={id:'',name:(pb.name||'协作剧本')+'（副本）',category:pb.category||'custom',description:pb.description||'',steps:(pb.steps||[]).map(st=>({...st}))};
+    s.drawPlaybookEditor();
+  },
+  'pb-step-add':()=>{
+    s.syncPlaybookDraft?.();
+    if(!s.pbDraft||s.pbDraft.steps.length>=8)return s.notice('最多配置 8 个步骤');
+    s.pbDraft.steps.push({title:'',role:'协作成员',instruction:'',expected_artifact:'',verify_mode:'human'});
+    s.drawPlaybookEditor(true);
+  },
+  'pb-step-del':idx=>{
+    s.syncPlaybookDraft?.();
+    if(!s.pbDraft||s.pbDraft.steps.length<=1)return s.notice('至少保留 1 个步骤');
+    s.pbDraft.steps.splice(+idx,1);
+    s.drawPlaybookEditor(true);
+  },
+  'pb-step-up':idx=>{
+    s.syncPlaybookDraft?.();
+    const i=+idx;if(!s.pbDraft||i<=0)return;
+    [s.pbDraft.steps[i-1],s.pbDraft.steps[i]]=[s.pbDraft.steps[i],s.pbDraft.steps[i-1]];
+    s.drawPlaybookEditor(true);
+  },
+  'pb-step-down':idx=>{
+    s.syncPlaybookDraft?.();
+    const i=+idx;if(!s.pbDraft||i>=s.pbDraft.steps.length-1)return;
+    [s.pbDraft.steps[i],s.pbDraft.steps[i+1]]=[s.pbDraft.steps[i+1],s.pbDraft.steps[i]];
+    s.drawPlaybookEditor(true);
+  },
+  'pb-set-cat':cat=>{
+    s.syncPlaybookDraft?.();
+    if(s.pbDraft){s.pbDraft.category=cat;s.drawPlaybookEditor(true);}
+  },
+  'pb-set-verify':val=>{
+    s.syncPlaybookDraft?.();
+    const [idx,mode]=String(val||'').split(':');
+    if(s.pbDraft?.steps?.[+idx]){s.pbDraft.steps[+idx].verify_mode=mode;s.drawPlaybookEditor(true);}
+  },
+  'pb-save':async()=>{
+    s.syncPlaybookDraft?.();
+    const d=s.pbDraft;if(!d)return;
+    if(!d.name.trim())return s.notice('请填写剧本名称');
+    if(d.steps.some(st=>!st.title.trim()||!st.instruction.trim()))return s.notice('请完善每个步骤的标题和要求');
+    await s.api('playbooks.save',{id:d.id||undefined,name:d.name.trim(),category:d.category,description:d.description.trim(),steps:d.steps});
+    s.playbooks=await s.api('playbooks.list');
+    s.closeDialog();
+    if(s.modal==='prefs'&&s.prefKey==='playbooks')s.prefs('playbooks');
+    else if(s.modal==='playbooks')await s.a.playbooks();
+    s.notice('已保存剧本');
   },
   'pb-use':async pbId=>{
     const topic=$('#pb-topic')?.value?.trim()||'';
@@ -389,13 +648,39 @@ import {preferences,settings,connForm,discoverResultsHtml,usage,permissions} fro
     s.closeDialog();
     const ed=$('#composer');
     if(ed){ed.value=ed.value.trim()?ed.value+'\n\n'+res.text:res.text;s.compose();s.draft();ed.focus();}
-    s.notice('已套用协作剧本到输入框，确认或微调后即可发送');
+    s.notice('已套用到输入框');
   },
   'pb-del':async pbId=>{
-    await s.api('playbooks.remove',{playbook_id:pbId});
-    await s.a.playbooks();
+    const res=await s.api('playbooks.remove',{playbook_id:pbId});
+    s.playbooks=res.items||await s.api('playbooks.list');
+    if(s.modal==='prefs'&&s.prefKey==='playbooks')s.prefs('playbooks');
+    else if(s.modal==='playbooks')await s.a.playbooks();
+    s.notice('已删除剧本');
   },
-  permission:(_,el)=>s.pop(el,permissionMenu(s),'permission'),
+  'pb-restore':async()=>{
+    const res=await s.api('playbooks.restore');
+    s.playbooks=res.items||await s.api('playbooks.list');
+    if(s.modal==='prefs'&&s.prefKey==='playbooks')s.prefs('playbooks');
+    else if(s.modal==='playbooks')await s.a.playbooks();
+    s.notice('已恢复默认剧本');
+  },
+  permission:(_,el)=>s.openPermissionMenu(el),
+  'perm-member':(id,el)=>s.showPermSub(id,el),
+  'set-member-approval':async v=>{
+    const [member_id,approval_policy]=String(v||'').split('|');
+    if(!member_id||!s.id)return;
+    await s.changeMember({action:'update',member_id,approval_policy:approval_policy||'inherit'},false);
+    if(s.permPop?.mainEl) {
+      s.permPop.mainEl.innerHTML=permissionMenu(s);
+      for(const b of $$('.perm-member-row',s.permPop.mainEl)){
+        if(b.disabled)continue;
+        b.onpointerenter=e=>{if(e.pointerType==='mouse'){clearTimeout(s.permPop.hideTimer);s.showPermSub(b.dataset.member,b);}};
+      }
+      const rowBtn=$$('.perm-member-row',s.permPop.mainEl).find(n=>n.dataset.member===member_id);
+      if(rowBtn) s.showPermSub(member_id,rowBtn);
+    }
+    s.notice('已更新成员权限');
+  },
   strategy:(_,el)=>s.pop(el,strategyMenu(s),'strategy-menu'),
   'set-strategy':async strategy=>{await s.ensure();await s.patch(s.id,{strategy});if(s.busy)s.notice('协作方式从下一轮生效');},
   'default-strategy':strategy=>s.saveConfig({strategy}),

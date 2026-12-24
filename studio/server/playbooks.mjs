@@ -61,9 +61,34 @@ export class PlaybookStore {
     this.file = path.join(dataDir, 'playbooks.json');
   }
 
+  _readState() {
+    const raw = read(this.file, null);
+    if (Array.isArray(raw)) return { items: raw, hidden_builtins: [] };
+    if (raw && typeof raw === 'object') {
+      return {
+        items: Array.isArray(raw.items) ? raw.items : [],
+        hidden_builtins: Array.isArray(raw.hidden_builtins) ? raw.hidden_builtins : [],
+      };
+    }
+    return { items: [], hidden_builtins: [] };
+  }
+
+  _writeState(state) {
+    write(this.file, {
+      items: Array.isArray(state.items) ? state.items : [],
+      hidden_builtins: [...new Set(Array.isArray(state.hidden_builtins) ? state.hidden_builtins : [])],
+    });
+  }
+
   list() {
-    const custom = read(this.file, []);
-    return [...BUILTIN_PLAYBOOKS, ...(Array.isArray(custom) ? custom : [])];
+    const { items, hidden_builtins } = this._readState();
+    const hiddenSet = new Set(hidden_builtins);
+    const overrides = new Map(items.filter((x) => x?.id?.startsWith('builtin-')).map((x) => [x.id, x]));
+    const builtins = BUILTIN_PLAYBOOKS
+      .filter((b) => !hiddenSet.has(b.id))
+      .map((b) => overrides.get(b.id) || b);
+    const custom = items.filter((x) => x?.id && !x.id.startsWith('builtin-'));
+    return [...builtins, ...custom];
   }
 
   save(input = {}) {
@@ -84,30 +109,49 @@ export class PlaybookStore {
         verify_mode: ['command', 'human', 'none'].includes(st.verify_mode) ? st.verify_mode : 'human',
       };
     });
-    const custom = read(this.file, []);
+    const state = this._readState();
     const id = input.id ? validId(input.id) : uid('pb');
-    check(!id.startsWith('builtin-'), '内置协作剧本不可覆盖');
+    const isBuiltin = BUILTIN_PLAYBOOKS.some((b) => b.id === id);
     const item = {
       id,
       name,
       category: ['research', 'media', 'document', 'code', 'custom'].includes(input.category) ? input.category : 'custom',
       description: String(input.description || '').trim().slice(0, 240),
-      builtin: false,
+      builtin: isBuiltin,
+      modified: isBuiltin ? true : undefined,
       steps,
       updated_at: now(),
-      created_at: custom.find((x) => x.id === id)?.created_at || now(),
+      created_at: state.items.find((x) => x.id === id)?.created_at || now(),
     };
-    const next = [...custom.filter((x) => x.id !== id), item];
-    write(this.file, next);
+    state.items = [...state.items.filter((x) => x.id !== id), item];
+    state.hidden_builtins = state.hidden_builtins.filter((x) => x !== id);
+    this._writeState(state);
     return item;
   }
 
   remove(id) {
-    check(id && !String(id).startsWith('builtin-'), '内置协作剧本不可删除');
-    const custom = read(this.file, []);
-    const next = custom.filter((x) => x.id !== id);
-    check(next.length !== custom.length, '协作剧本不存在', 404);
-    write(this.file, next);
+    const cleanId = validId(id);
+    const state = this._readState();
+    const isBuiltin = BUILTIN_PLAYBOOKS.some((b) => b.id === cleanId);
+    if (isBuiltin) {
+      check(!state.hidden_builtins.includes(cleanId), '协作剧本不存在', 404);
+      state.hidden_builtins = [...state.hidden_builtins, cleanId];
+      state.items = state.items.filter((x) => x.id !== cleanId);
+      this._writeState(state);
+      return { ok: true, items: this.list() };
+    }
+    const next = state.items.filter((x) => x.id !== cleanId);
+    check(next.length !== state.items.length, '协作剧本不存在', 404);
+    state.items = next;
+    this._writeState(state);
+    return { ok: true, items: this.list() };
+  }
+
+  restoreBuiltins() {
+    const state = this._readState();
+    state.hidden_builtins = [];
+    state.items = state.items.filter((x) => !x?.id?.startsWith('builtin-'));
+    this._writeState(state);
     return { ok: true, items: this.list() };
   }
 

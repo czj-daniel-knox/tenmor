@@ -20,7 +20,7 @@ const pluginOps=new Set(('bootstrap room draft.save draft.get messages poll usag
   'create fork patch bookmark reference member members send stop recall message.edit edit resend retry answer detail context preview attach files skills workspaces projects project.save project.remove pick pick.files diff file.open desktop '+
   'review.list review.add review.update review.remove review.send pending.list handoff.prepare rules worktree.list worktree.patch worktree.preview worktree.apply worktree.remove '+
   'artifacts.list artifacts.register artifacts.refresh artifacts.restore artifacts.preview manifest.get manifest.save manifest.send run.signoff '+
-  'tools.list tools.open playbooks.list playbooks.save playbooks.remove playbooks.render '+
+  'tools.list tools.open playbooks.list playbooks.save playbooks.remove playbooks.restore playbooks.render '+
   'side.list side.ask side.clear').split(' '));
 const restricted=new Set(['members','dispatch','status','watch.checkReport','mcp.claim','mcp.release']);
 const showConnections=(reg,client)=>reg.list().map(c=>{
@@ -497,6 +497,12 @@ export function operations({store,events,registry,scheduler:s,materials,reviews,
       case 'playbooks.remove':{
         check(playbooks,'协作剧本服务未启用',500);
         const res=playbooks.remove(b.playbook_id||b.id);
+        events.publish('playbooks','',{playbooks:res.items});
+        return res;
+      }
+      case 'playbooks.restore':{
+        check(playbooks,'协作剧本服务未启用',500);
+        const res=playbooks.restoreBuiltins();
         events.publish('playbooks','',{playbooks:res.items});
         return res;
       }
