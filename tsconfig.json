@@ -1,0 +1,42 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "allowJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "allowImportingTsExtensions": true,
+    "typeRoots": ["./plugin/node_modules/@types"],
+    "types": [],
+    "paths": {
+      "react": ["./plugin/node_modules/@types/react/index.d.ts"],
+      "react/*": ["./plugin/node_modules/@types/react/*"],
+      "react-dom": ["./plugin/node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["./plugin/node_modules/@types/react-dom/*"],
+      "lucide": ["./plugin/node_modules/lucide/dist/lucide.d.ts"],
+      "marked": ["./plugin/node_modules/marked/lib/marked.d.ts"],
+      "dompurify": ["./plugin/node_modules/dompurify/dist/purify.es.d.mts"],
+      "highlight.js": ["./plugin/node_modules/highlight.js/types/index.d.ts"],
+      "highlight.js/*": ["./plugin/node_modules/highlight.js/*"]
+    }
+  },
+  "include": [
+    "shared/contracts.d.ts",
+    "shared/ui/**/*.ts",
+    "shared/ui/**/*.tsx"
+  ],
+  "exclude": [
+    "plugin/node_modules",
+    "plugin/dist",
+    "studio/web",
+    "temp",
+    "release"
+  ]
+}

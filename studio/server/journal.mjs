@@ -234,8 +234,10 @@ function overview(run) {
 }
 
 export class Journal {
+  /** @param {{ store: any, publish?: (type: string, id: string, data?: any) => void }} deps */
   constructor({ store, publish = () => {} }) {
     this.store = store;
+    /** @type {(type: string, id: string, data?: any) => void} */
     this.publish = publish;
     this.index = new Map();
     this._pendingSaves = new Map();
@@ -278,6 +280,8 @@ export class Journal {
 
   /**
    * 立即刷盘保存 run（用于状态迁移、审批、任务开始/完成等关键节点）。
+   * @param {any} run
+   * @param {any} [task]
    */
   save(run, task = null) {
     this._writeRunNow(run, task);

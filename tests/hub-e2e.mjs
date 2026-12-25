@@ -723,6 +723,32 @@ try {
   await shot(page, '28-light-settings-general');
   await page.keyboard.press('Escape');
 
+  // 12k. SQLite FTS5 跨会话聊天正文全文检索 + 高亮片段 + 点击跨会话直达定位
+  // 先切回无项目会话，确保当前会话中并不包含主会话里的关键词，真正验证「跨会话」FTS5 检索与跳转
+  const firstConv = page.locator('#nav .nav-row .conversation').first();
+  await firstConv.click();
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Control+k');
+  await page.locator('#query').waitFor();
+  await page.fill('#query', '原生通道完成复核');
+  await page.locator('.fts-hit-row').first().waitFor({ timeout: 5000 });
+  assert.ok((await page.locator('.fts-hit-row .fts-mark').count()) >= 1, 'FTS5 搜索结果应高亮命中关键词');
+  await shot(page, '29-light-fts5-search');
+  await page.locator('.fts-hit-row').first().click();
+  await page.locator('.modal').waitFor({ state: 'detached' });
+  await page.locator('#history .msg-slot.located .message').waitFor({ timeout: 5000 });
+  assert.match(await page.locator('#history .msg-slot.located .message').textContent(), /原生通道完成复核/);
+
+  // 暗色主题再拍一张 FTS5 检索态审片图，确保暗色高亮对比度舒适
+  await env.invoke('config', { theme: 'dark' });
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Control+k');
+  await page.locator('#query').waitFor();
+  await page.fill('#query', '提前失效');
+  await page.locator('.fts-hit-row').first().waitFor({ timeout: 5000 });
+  await shot(page, '29b-dark-fts5-search');
+  await page.keyboard.press('Escape');
+
   assert.deepEqual(pageErrors, [], `存在未捕获页面错误: ${pageErrors.join('; ')}`);
   assert.deepEqual(consoleErrors, [], `存在控制台错误: ${consoleErrors.join('; ')}`);
   console.log(`HUB E2E 全场景通过！已输出 ${screenshots.size} 张高清截图至 ${shotDir}`);

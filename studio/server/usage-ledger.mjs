@@ -1,15 +1,56 @@
+// @ts-check
 import path from 'node:path';
-import { append, lines, now } from '../../shared/io.mjs';
+import { now } from '../../shared/io.mjs';
+import { TenmorDatabase } from './db.mjs';
 
 /**
  * 持久化模型与 API Token/费用消耗账本（仅记录元数据，不存对话正文或本地路径）。
- * 支持多 Agent 订阅额度面板与模型 API 消耗双视角聚合查询。
+ * 底层由零依赖原生 node:sqlite（WAL 模式）驱动，首次启动自动幂等迁移既有 usage-ledger.jsonl。
  */
 export class UsageLedger {
-  constructor(dataDir) {
+  /**
+   * @param {string} dataDir
+   * @param {{ db?: TenmorDatabase | null }} [options]
+   */
+  constructor(dataDir, { db = null } = {}) {
+    this.dataDir = dataDir;
     this.file = path.join(dataDir, 'usage-ledger.jsonl');
+    this._sharedDb = db || null;
+    if (this._sharedDb) {
+      this._sharedDb.migrateUsageJsonl(this.file);
+    }
   }
 
+  /**
+   * 执行需要数据库句柄的操作：若复用守护进程常驻连接则零开销；若独立实例化则按次安全启闭避免 Windows 文件锁。
+   * @template T
+   * @param {(db: TenmorDatabase) => T} fn
+   * @returns {T}
+   */
+  _withDb(fn) {
+    if (this._sharedDb && !this._sharedDb.closed) {
+      return fn(this._sharedDb);
+    }
+    const localDb = new TenmorDatabase(this.dataDir);
+    try {
+      localDb.migrateUsageJsonl(this.file);
+      return fn(localDb);
+    } finally {
+      localDb.close();
+    }
+  }
+
+  /**
+   * @param {{
+   *   threadId?: string,
+   *   connectionId?: string,
+   *   connectionName?: string,
+   *   kind?: string,
+   *   model?: string,
+   *   usage?: { inputTokens?: number, outputTokens?: number, cachedInputTokens?: number, totalTokens?: number } | null,
+   *   pricing?: { inputPer1M?: number, outputPer1M?: number, cachePer1M?: number, currency?: string } | null
+   * }} [input]
+   */
   record({
     threadId = '',
     connectionId = '',
@@ -19,13 +60,15 @@ export class UsageLedger {
     usage = null,
     pricing = null,
   } = {}) {
-    const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+    /** @param {unknown} n */
+    const count = (n) => (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : 0);
     const input = count(usage?.inputTokens);
     const output = count(usage?.outputTokens);
     const cached = Math.min(input, count(usage?.cachedInputTokens));
     const total = count(usage?.totalTokens ?? (input + output));
     if (!total) return null;
 
+    /** @type {number | null} */
     let cost = null;
     let currency = '';
     if (pricing && typeof pricing === 'object') {
@@ -53,98 +96,34 @@ export class UsageLedger {
       total,
       ...(cost !== null ? { cost, currency } : {}),
     };
-    append(this.file, entry);
+    this._withDb((db) => db.recordUsage(entry));
     return entry;
   }
 
+  /**
+   * @param {string} [range]
+   */
   summarize(range = 'week') {
-    const all = lines(this.file);
-    const nowMs = Date.now();
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const cutoffs = {
-      today: startOfToday.getTime(),
-      week: nowMs - 7 * 86400 * 1000,
-      month: nowMs - 30 * 86400 * 1000,
-      all: 0,
-    };
-    if (!Object.hasOwn(cutoffs, range)) range = 'week';
-    const cutoff = cutoffs[range];
-
-    const makeBucket = () => ({ calls: 0, input: 0, output: 0, cached: 0, total: 0, costs: {} });
-    const addTo = (bucket, e) => {
-      bucket.calls += 1;
-      bucket.input += Number(e.input || 0);
-      bucket.output += Number(e.output || 0);
-      bucket.cached += Number(e.cached || 0);
-      bucket.total += Number(e.total || 0);
-      if (typeof e.cost === 'number' && Number.isFinite(e.cost) && e.currency) {
-        // 展示时再取整，避免每次小额调用在累加前被舍去。
-        if (/^[A-Z]{3,8}$/.test(e.currency)) bucket.costs[e.currency] = (bucket.costs[e.currency] || 0) + e.cost;
-      }
-    };
-
-    const totals = {
-      today: makeBucket(),
-      week: makeBucket(),
-      month: makeBucket(),
-      all: makeBucket(),
-    };
-    const byConnection = new Map();
-    const byModel = new Map();
-
-    for (const e of all) {
-      const ts = Number(e.ts || Date.parse(e.at || '')) || 0;
-      addTo(totals.all, e);
-      if (ts >= cutoffs.month) addTo(totals.month, e);
-      if (ts >= cutoffs.week) addTo(totals.week, e);
-      if (ts >= cutoffs.today) addTo(totals.today, e);
-      if (ts < cutoff) continue;
-
-      const cKey = e.connection_id || e.kind || 'unknown';
-      if (!byConnection.has(cKey)) {
-        byConnection.set(cKey, {
-          connection_id: cKey,
-          name: e.connection_name || cKey,
-          kind: e.kind || '',
-          ...makeBucket(),
-        });
-      }
-      addTo(byConnection.get(cKey), e);
-
-      const mKey = JSON.stringify([cKey, e.model || '默认模型']);
-      if (!byModel.has(mKey)) {
-        byModel.set(mKey, {
-          connection_id: cKey,
-          connection_name: e.connection_name || cKey,
-          kind: e.kind || '',
-          model: e.model || '默认模型',
-          ...makeBucket(),
-        });
-      }
-      addTo(byModel.get(mKey), e);
-    }
-
-    return {
-      range,
-      totals,
-      byConnection: [...byConnection.values()].sort((a, b) => b.total - a.total),
-      byModel: [...byModel.values()].sort((a, b) => b.total - a.total).slice(0, 30),
-    };
+    return this._withDb((db) => db.summarizeUsage(range));
   }
 }
 
 /**
  * 可选标准预付余额查询（仅对已知支持标准余额接口的 OpenAI 兼容服务尝试，如 DeepSeek /user/balance）。
  * 失败静默返回 null，绝不泄露密钥或阻断额度刷新。
+ * @param {{ kind?: string, url?: string }} connection
  */
 export function supportsBalance(connection) {
   try {
-    const u = new URL(connection.url);
+    const u = new URL(String(connection.url || ''));
     return connection.kind === 'api' && u.origin === 'https://api.deepseek.com' && !u.username && !u.password;
   } catch { return false; }
 }
 
+/**
+ * @param {{ kind?: string, url?: string }} connection
+ * @param {string} apiKey
+ */
 export async function probeApiPrepaidBalance(connection, apiKey) {
   if (!apiKey || !supportsBalance(connection)) return null;
   const balanceUrl = 'https://api.deepseek.com/user/balance';
@@ -159,11 +138,11 @@ export async function probeApiPrepaidBalance(connection, apiKey) {
       redirect: 'error',
     });
     if (!res.ok) { await res.body?.cancel(); return null; }
-    const data = await res.json();
+    const data = /** @type {any} */ (await res.json());
     if (!data || !Array.isArray(data.balance_infos)) return null;
     return {
       available: Boolean(data.is_available),
-      entries: data.balance_infos.map((b) => ({
+      entries: data.balance_infos.map((/** @type {any} */ b) => ({
         currency: String(b.currency || 'CNY'),
         total: Number(b.total_balance || 0),
         granted: Number(b.granted_balance || 0),

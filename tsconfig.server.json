@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "typeRoots": ["./plugin/node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": [
+    "shared/contracts.d.ts",
+    "studio/server/**/*.mjs"
+  ],
+  "exclude": [
+    "plugin/node_modules",
+    "temp",
+    "release"
+  ]
+}

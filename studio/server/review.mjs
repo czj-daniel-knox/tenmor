@@ -201,6 +201,8 @@ export class ReviewStore {
 
 /**
  * 将多条代码/文档/图片/音视频审阅批注组装为带精确版本与定位锚点的结构化返工指令。
+ * @param {any[]} [annotations]
+ * @param {{ extraNote?: string, currentHead?: string, artifactVersions?: Map<string, string> | null }} [options]
  */
 export function formatReviewBatchPrompt(annotations = [], { extraNote = '', currentHead = '', artifactVersions = null } = {}) {
   const grouped = new Map();

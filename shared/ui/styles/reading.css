@@ -1,0 +1,40 @@
+/* 左侧会话导航轨与大纲弹窗 */
+#outline-rail { position: absolute; left: 12px; width: 36px; z-index: 4; padding: 6px 0; transform: translateY(-50%); scrollbar-width: none; overflow-y: auto; overscroll-behavior: contain; }
+.rail-tick { display: flex; align-items: center; position: relative; width: 100%; height: var(--tick, 12px); padding: 0 2px; justify-content: flex-start; border-radius: 4px; }
+.rail-tick i { display: block; width: 10px; height: 1.8px; background: color-mix(in srgb, var(--ink) 18%, transparent); border-radius: 2px; transition: width .16s cubic-bezier(.22, 1, .36, 1), background-color .16s, height .16s; }
+.rail-tick:hover, .rail-tick:active, #outline-rail .rail-tick:hover { background: transparent; }
+.rail-tick[aria-current] i { width: 17px; height: 2px; background: color-mix(in srgb, var(--ink) 56%, transparent); }
+.rail-tick[data-dist="2"] i { width: 13px; background: color-mix(in srgb, var(--ink) 32%, transparent); }
+.rail-tick[data-dist="1"] i { width: 18px; background: color-mix(in srgb, var(--ink) 52%, transparent); }
+.rail-tick[data-dist="0"] i, .rail-tick:is(:hover, :focus-visible) i { width: 26px; height: 2px; background: var(--ink); }
+.rail-tick.marked i { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+.rail-tick.marked:after { content: ""; flex: none; background: var(--ink); width: 3.5px; height: 3.5px; border-radius: 50%; margin-left: 3px; opacity: .72; }
+.rail-tick:focus-visible { outline-offset: -2px; }
+
+#outline-card { position: fixed; z-index: 12; width: min(392px, calc(100vw - 80px)); padding: 11px 12px 12px 14px; border: 1px solid var(--border); border-radius: 15px; background: var(--floating); box-shadow: var(--float-shadow); font-size: 13.5px; animation: enter .14s ease-out; }
+#outline-card .peek-head { align-items: flex-start; gap: 8px; }
+#outline-card .peek-title, #outline-card .peek-desc { display: block; min-width: 0; flex: 1; background: transparent; line-height: 1.6; border-radius: 4px; text-align: left; }
+#outline-card .peek-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; color: var(--ink); font-size: 14px; }
+#outline-card .peek-desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); margin-top: 4px; font-size: 13px; line-height: 1.6; }
+#outline-card .peek-title:hover, #outline-card .peek-desc:hover { color: var(--accent); }
+#outline-card .peek-mark { width: 26px; height: 26px; border-radius: 7px; color: var(--sub); flex: none; margin: -2px -2px 0 0; }
+#outline-card .peek-mark:hover { color: var(--ink); background: var(--hover); }
+#outline-card .peek-mark.marked { color: var(--ink); }
+#outline-card .peek-files { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+#outline-card .peek-file { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: 12.5px; padding: 2px 4px; border-radius: 6px; max-width: 100%; justify-content: flex-start; }
+#outline-card .peek-file:hover { background: var(--accent-bg); text-decoration: none; }
+
+.outline-tabs { display: flex; padding: 9px 0; gap: 6px; }
+.outline-tabs button { padding: 4px 12px; font-size: 13px; color: var(--muted); }
+.outline-tabs button[aria-pressed=true] { background: var(--tone); color: var(--ink); font-weight: 600; }
+.outline-entry { display: grid; grid-template-columns: 17px 1fr auto; gap: 4px 8px; padding: 10px 8px; width: 100%; }
+.outline-entry > .ico:not(.accent) { color: var(--sub); }
+.outline-entry strong { font-weight: 600; }
+.outline-entry :is(span, time) { font-size: 12px; color: var(--muted); }
+.outline-entry span { grid-column: 2 / -1; }
+.modal.outline { padding: 0; font-size: 14px; font-weight: 400; }
+
+@media (forced-colors: active) {
+  .rail-tick i { border-top: 2px solid CanvasText; }
+  .rail-tick[aria-current] i { border-color: Highlight; }
+}

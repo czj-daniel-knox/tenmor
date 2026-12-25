@@ -69,10 +69,45 @@ function initialise(t,connections,cfg,isOld) {
 export class StudioStore extends CollabStore {
   constructor(dataDir=DEFAULT_DATA_DIR) {
     super(dataDir);
+    this.db=null;
     this.configFile=path.join(dataDir,'studio-config.json');
     this.base=path.dirname(dataDir);
     this.defaultWorkspace=dataDir===DEFAULT_DATA_DIR?DEFAULT_STUDIO_CONFIG.default_workspace:path.join(dataDir,'workspace');
     fs.mkdirSync(this.defaultWorkspace,{recursive:true});
+  }
+  attachDatabase(db) {
+    this.db=db||null;
+    if(this.db) this.db.syncMessagesDir(this.messagesDir);
+    return this.db;
+  }
+  appendMessage(threadId,msg={}) {
+    const record=super.appendMessage(threadId,msg);
+    if(this.db) {
+      try {
+        this.db.upsertMessage(record);
+        this.db.markThreadSynced(record.thread_id,path.join(this.messagesDir,`${record.thread_id}.jsonl`));
+      } catch {}
+    }
+    return record;
+  }
+  searchMessages(query,{limit=30,includeArchived=false}={}) {
+    if(!this.db) return [];
+    const text=String(query||'').trim();
+    if(!text) return [];
+    this.db.syncMessagesDir(this.messagesDir);
+    const threads=this.listThreads({includeArchived});
+    const map=new Map(threads.map(t=>[t.thread_id,t]));
+    const hits=this.db.searchMessages(text,{limit,allowedThreadIds:[...map.keys()],includeMemo:true});
+    return hits.map(h=>{
+      const t=map.get(h.thread_id);
+      return {
+        ...h,
+        thread_title:t?.title||'未命名会话',
+        project_name:t?.unassigned?'':(t?.project_name||(t?.workspace?path.basename(t.workspace):'')),
+        unassigned:Boolean(t?.unassigned),
+        archived:Boolean(t?.archived),
+      };
+    });
   }
   getStudioConfig() {
     return {...DEFAULT_STUDIO_CONFIG,default_workspace:this.defaultWorkspace,...read(this.configFile,{}),app_workspace:this.defaultWorkspace,auto_open_codex:false};
@@ -392,6 +427,12 @@ export class StudioStore extends CollabStore {
     const updated={...target,summary:text,edited_at:now()};
     all[idx]=updated;
     this._rewriteMessages(id,all);
+    if(this.db) {
+      try {
+        this.db.upsertMessage(updated);
+        this.db.markThreadSynced(id,path.join(this.messagesDir,`${id}.jsonl`));
+      } catch {}
+    }
     this.change(id,()=>{});
     return updated;
   }
@@ -408,6 +449,12 @@ export class StudioStore extends CollabStore {
     });
     if(removedIds.size) {
       this._rewriteMessages(id,kept);
+      if(this.db) {
+        try {
+          this.db.deleteMessages(removedIds);
+          this.db.markThreadSynced(id,path.join(this.messagesDir,`${id}.jsonl`));
+        } catch {}
+      }
       this.change(id,t=>{
         if(Array.isArray(t.bookmarks)) t.bookmarks=t.bookmarks.filter(b=>!removedIds.has(b));
       });

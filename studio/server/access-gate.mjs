@@ -106,6 +106,7 @@ export class ResourceLockManager {
 
 /**
  * 统一执行与外发材料门禁（主会话、侧边追问、MCP、重试、审阅回派共用同一套判定逻辑）。
+ * @param {Record<string, any>} params
  */
 export function evaluateExecutionGate({
   entry = 'main', // 'main' | 'side' | 'mcp' | 'review' | 'retry'

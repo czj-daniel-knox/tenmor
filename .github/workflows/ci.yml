@@ -23,7 +23,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: plugin/package-lock.json
 
@@ -37,6 +37,9 @@ jobs:
 
       - name: Audit high-severity production dependencies
         run: npm --prefix plugin audit --omit=dev --audit-level=high
+
+      - name: Run typecheck
+        run: npm run typecheck
 
       - name: Build UI bundles
         run: npm run build:ui

@@ -11,6 +11,7 @@ import {WorktreeManager} from './worktree.mjs';
 import {ArtifactStore} from './artifacts.mjs';
 import {MediaStreamHub} from './media.mjs';
 import {LocalToolsStore} from './local-tools.mjs';
+import {TenmorDatabase} from './db.mjs';
 import {UsageLedger} from './usage-ledger.mjs';
 import {PlaybookStore} from './playbooks.mjs';
 import {APP_VERSION} from '../../shared/version.mjs';
@@ -37,13 +38,15 @@ async function body(req) {
 }
 export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,registry:custom,background=true,codexHome}={}) {
   const store=new StudioStore(dataDir);
+  const db=new TenmorDatabase(dataDir);
+  store.attachDatabase(db);
   const token=randomBytes(32).toString('hex');
   const pluginToken=randomBytes(32).toString('hex');
   const mcpToken=randomBytes(32).toString('hex');
   const events=new Events();
   const registry=custom||new Registry(store,{notify:()=>events.publish('connections','',{connections:registry.list().map(({args,executable,env,...c})=>c)})});
   const materials=new Materials(dataDir),reviews=new ReviewStore(dataDir),worktrees=new WorktreeManager(dataDir),watcher=new CodexWatchManager(store,{pollIntervalMs:5000,codexHome});
-  const artifacts=new ArtifactStore(dataDir),media=new MediaStreamHub(),localTools=new LocalToolsStore(dataDir),usageLedger=new UsageLedger(dataDir),playbooks=new PlaybookStore(dataDir);
+  const artifacts=new ArtifactStore(dataDir),media=new MediaStreamHub(),localTools=new LocalToolsStore(dataDir),usageLedger=new UsageLedger(dataDir,{db}),playbooks=new PlaybookStore(dataDir);
   const scheduler=new Scheduler({store,registry,materials,reviews,worktrees,artifacts,usageLedger,execute:execute||executor(store,registry),publish:events.publish});
   watcher.relay=(...args)=>scheduler.captureWatch(...args);
   const invoke=operations({store,registry,scheduler,materials,reviews,worktrees,artifacts,media,localTools,usageLedger,playbooks,events,watcher});
@@ -116,8 +119,8 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
       };
       tick();monitor=setInterval(()=>{try {tick();} catch{}},2400);monitor.unref();
     }
-  } catch(e){server.close();events.close();throw e;}
-  return {server,url,token,pluginToken,mcpToken,store,events,scheduler,registry,worktrees,artifacts,media,localTools,usageLedger,playbooks,invoke,
+  } catch(e){server.close();events.close();db.close();throw e;}
+  return {server,url,token,pluginToken,mcpToken,store,db,events,scheduler,registry,worktrees,artifacts,media,localTools,usageLedger,playbooks,invoke,
     get idle(){return events.clients.size===0&&!scheduler.active.size&&!store.listWatches({onlyActive:true}).length?Date.now()-lastContact:0;},
-    close(){clearInterval(monitor);scheduler.flushPending();watcher.stop();events.close();disposeSessions();server.closeAllConnections();server.close();}};
+    close(){clearInterval(monitor);scheduler.flushPending();watcher.stop();events.close();disposeSessions();db.close();server.closeAllConnections();server.close();}};
 }
