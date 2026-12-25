@@ -2,6 +2,24 @@
 
 本文件记录 **榫合 | Tenmor** 的主要版本演进。
 
+## [3.3.0] - 2026-12-25
+
+全栈架构现代化升级版本：在坚守本地单机优先与 Windows 原生桌面壳边界的前提下，全面迁移前端至 React 19 + TypeScript、引入零原生依赖 SQLite WAL/FTS5 跨会话全文搜索、拆解后端核心模块，并接入双端严格静态类型检查。
+
+### 前端升级至 React 19 + TypeScript (`.tsx`) 与语义化分层样式
+- **声明式组件与集中式响应式 Store**：将全部前端界面迁移至 `React 19 + TypeScript (.tsx)` 与基于 `useSyncExternalStore` 的集中式状态库（`shared/ui/store.ts`），彻底替代旧版命令式 `innerHTML` 模板拼接与全局事件代理，完整保留 v3.2.0 全部视觉密度、动效与交互细节。
+- **竞态与性能加固**：为素材清单保存引入本地编辑版本号防竞态保护（避免旧保存回执覆写正在输入的内容）；Markdown 渲染器（`shared/ui/lib/markdown.ts`）增加 LRU 缓存与 DOMPurify 净化。
+- **单向分层 CSS 架构**：将样式拆解为 10 个单向分层模块（`shared/ui/styles/`：`tokens` → `base` → `layout` → `chat` → `panels` → `workbench` → `modals` → `overlays` → `reading` → `mobile`），清理历史冗余覆写并接入 esbuild 生产压缩构建。
+
+### 零依赖 SQLite（`node:sqlite`）+ FTS5 跨会话中文全文搜索
+- **跨全部历史会话全文检索**：新增 `studio/server/db.mjs`（WAL 模式 + `FTS5 trigram` 分词），零第三方 C++ 原生编译依赖；支持 3 字及以上走 FTS5 `MATCH`、1–2 字中文短词无缝回退 `INSTR`、多关键词交集匹配，并在消息新增、编辑、撤回与归档时自动增量同步索引。
+- **`Ctrl + K` 直达高亮定位**：快速定位面板新增「跨会话聊天全文匹配」分区与「含归档」筛选，命中关键词高亮展示，点击结果自动切至目标会话、按需拉取更早历史并平滑滚动高亮原消息；`search.messages` 仅向桌面端与侧栏开放，对 MCP 严格 403 拦截。
+- **API 账本 SQL 化自动迁移**：`studio/server/usage-ledger.mjs` 自动将已有 `usage-ledger.jsonl` 幂等迁入 SQLite `usage_ledger` 表，提供毫秒级分组与时间窗口汇总。
+
+### 后端模块化拆解与双端严格 TypeScript 工具链
+- **调度器与操作路由拆解**：将原 `scheduler.mjs` 拆分为 `scheduler/{planner,runner,executor}.mjs`，将原 `operations.mjs` 拆分为 `routes/{threads,collab,workbench,system}.mjs`，统一开启 `// @ts-check` 与 JSDoc 类型契约。
+- **双端严格类型检查与 CI 集成**：新增 `tsconfig.json`（浏览器 React DOM）与 `tsconfig.server.json`（NodeNext），在 `package.json` 与 GitHub Actions CI（升级至 Node 24 LTS）中强制执行 `npm run typecheck`。
+
 ## [3.2.0] - 2026-12-24
 
 全面桌面级视觉与交互重塑版本：系统校准全站信息密度与字号标尺，消除多余教程文案与原生表单割裂感，打造轻巧灵动的旗舰级多 Agent 工作台体验。

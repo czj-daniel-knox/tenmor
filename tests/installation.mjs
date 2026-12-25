@@ -36,5 +36,5 @@ test('如本地后台已运行，校验健康接口与版本号', async (t) => {
   });
   const bootstrap = await result.json();
   assert.ok(result.ok);
-  assert.equal(bootstrap.version, '3.2.0');
+  assert.equal(bootstrap.version, '3.3.0');
 });

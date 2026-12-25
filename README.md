@@ -7,7 +7,7 @@
     <a href="https://github.com/czj-daniel-knox/tenmor/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/czj-daniel-knox/tenmor/ci.yml?branch=main&style=flat-square&label=CI" /></a>
     <a href="https://github.com/czj-daniel-knox/tenmor/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/czj-daniel-knox/tenmor/codeql.yml?branch=main&style=flat-square&label=CodeQL" /></a>
     <a href="https://github.com/czj-daniel-knox/tenmor/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/czj-daniel-knox/tenmor?style=flat-square&color=7c3aed" /></a>
-    <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D22-10b981?style=flat-square" />
+    <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D22.13-10b981?style=flat-square" />
     <img alt="Platform" src="https://img.shields.io/badge/desktop-Windows%20x64-0ea5e9?style=flat-square" />
     <img alt="Local First" src="https://img.shields.io/badge/privacy-local--first-f59e0b?style=flat-square" />
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" /></a>
@@ -188,9 +188,9 @@ tenmor/
 ├─ docs/                  # 维护文档与界面截图（docs/screenshots/）
 ├─ plugin/                # MCP stdio 服务端、MCP Apps 侧栏单文件打包脚本与 Agent Skill 说明
 ├─ scripts/               # Windows 发行包打包脚本（scripts/package-win.ps1，内置隐私扫描与 SHA-256 生成）
-├─ shared/                # 桌面端与侧栏共享 UI（shared/ui/）、能力策略（policy.mjs）、引用解析与领域类型契约
-├─ studio/                # 本机常驻守护进程、调度引擎、产物工作台、Office 预览、本地打开器、Worktree 与 Web 启动器
-└─ tests/                 # 125 项 node:test 单元/集成测试与 4 套 Playwright 端到端 UI 验收脚本
+├─ shared/                # React 19 + TypeScript 共享前端（shared/ui/）、单向分层样式（styles/）、能力策略与领域类型契约
+├─ studio/                # 本机守护进程、SQLite WAL/FTS5 索引与账本（db.mjs）、模块化调度与路由、产物工作台、Office 预览与 Worktree
+└─ tests/                 # 128 项 node:test 单元/集成测试与 4 套 Playwright 端到端 UI 验收脚本
 ```
 
 ---
@@ -229,17 +229,17 @@ tenmor/
 
 | 组件 | 要求 | 说明 |
 | --- | --- | --- |
-| **Node.js** | `>= 22.0.0`（必填） | 驱动本机回环守护服务、调度引擎、MCP 服务与前端构建 |
+| **Node.js** | `>= 22.13.0`（推荐 Node 24 LTS，必填） | 驱动本机回环守护服务、内置 `node:sqlite` FTS5 全文检索与账本、MCP 服务与前端构建 |
 | **.NET 8 Windows Desktop Runtime** | 可选（Windows 桌面端运行） | 运行预编译 `AgentCollab.exe` 时需要；`Install.cmd` 支持自动检测并引导安装 |
 | **.NET 8 SDK** | 可选（仅源码编译桌面端） | 执行 `npm run build:desktop` 自行编译 `AgentCollab.exe` 时需要 |
 | **Git** | 推荐安装 | 启用右侧「变更」Diff 批注与「独立工作树（Worktree）」隔离功能 |
 
 ### 方式一：Windows 一键安装包（推荐，免编译）
 
-1. 前往 [GitHub Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 **`Tenmor-v3.2.0-win-x64.zip`**；
+1. 前往 [GitHub Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 **`Tenmor-v3.3.0-win-x64.zip`**；
 2. *可选校验*：核对同页 `SHA256SUMS.txt`：
    ```powershell
-   Get-FileHash .\Tenmor-v3.2.0-win-x64.zip -Algorithm SHA256
+   Get-FileHash .\Tenmor-v3.3.0-win-x64.zip -Algorithm SHA256
    ```
 3. 解压到本地目录，双击 **`Install.cmd`**：
    - 自动检测 Node.js 22+ 与 .NET 8 Windows Desktop Runtime（缺失时支持 `winget` 一键补齐）；

@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = '3.2.0'
+  [string]$Version = '3.3.0'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -76,7 +76,7 @@ foreach ($f in $forbiddenRel) {
 $secretPattern = '[A-Za-z]:\\Users\\[^\\]+|[A-Za-z]:/Users/[^/]+|sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|gho_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|Bearer\s+[A-Za-z0-9._-]{15,}'
 $textFiles = Get-ChildItem -LiteralPath $stageRoot -Recurse -File | Where-Object {
   $_.FullName -notmatch '\\node_modules\\' -and
-  $_.Extension -match '^\.(mjs|js|cjs|json|ps1|cmd|md|css|html|txt)$' -and
+  $_.Extension -match '^\.(mjs|js|cjs|ts|tsx|mts|json|ps1|cmd|md|css|html|txt)$' -and
   $_.Name -ne 'package-lock.json'
 }
 $hits = @()

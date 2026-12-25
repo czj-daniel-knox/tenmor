@@ -13,7 +13,7 @@ assert.ok(fs.existsSync(file),'Windows 启动入口不存在');
 assert.ok(!fs.existsSync(path.join(ROOT,'data','threads.json')),'只在独立的测试副本启动');
 const labApp=await lab();
 const rt=path.join(ROOT,'runtime','service.json');
-write(rt,{pid:process.pid,url:labApp.url,token:labApp.token,version:'3.2.0'});
+write(rt,{pid:process.pid,url:labApp.url,token:labApp.token,version:'3.3.0'});
 const server=net.createServer().listen(0,'127.0.0.1');
 await once(server,'listening');const port=server.address().port;server.close();
 const launch=(...args)=>spawn(file,args,{cwd:ROOT,env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port='+port+' --remote-debugging-address=127.0.0.1 --disable-background-networking'},stdio:'ignore'});

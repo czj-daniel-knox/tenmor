@@ -1,15 +1,16 @@
 {
   "name": "tenmor",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "private": true,
   "type": "module",
   "license": "MIT",
   "description": "榫合 Tenmor · Agent 协作室 — Where Agents Work Together. Local-first multi-agent orchestration studio & MCP sidebar.",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "setup": "npm --prefix plugin install && npm --prefix plugin run build:ui",
+    "typecheck": "node plugin/node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node plugin/node_modules/typescript/bin/tsc -p tsconfig.server.json --noEmit",
     "build:ui": "npm --prefix plugin run build:ui",
     "start": "node studio/bin/start-web.mjs --open",
     "start:web": "node studio/bin/start-web.mjs",
