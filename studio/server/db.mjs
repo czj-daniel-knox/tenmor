@@ -288,6 +288,14 @@ export class TenmorDatabase {
       all: 0,
     };
     const safeRange = Object.hasOwn(cutoffs, range) ? range : 'week';
+    if (this.closed) {
+      return {
+        range: safeRange,
+        totals: { today: makeUsageBucket(), week: makeUsageBucket(), month: makeUsageBucket(), all: makeUsageBucket() },
+        byConnection: [],
+        byModel: [],
+      };
+    }
     const cutoff = cutoffs[safeRange];
 
     /**
@@ -562,9 +570,9 @@ export class TenmorDatabase {
    */
   searchMessages(query, { limit = 30, allowedThreadIds = null, includeMemo = true } = {}) {
     if (this.closed) return [];
-    const raw = String(query || '').trim();
+    const raw = String(query || '').replace(/\0/g, '').trim().slice(0, 200);
     if (!raw) return [];
-    const terms = [...new Set(raw.split(/\s+/).map((s) => s.trim()).filter(Boolean))].slice(0, 6);
+    const terms = [...new Set(raw.split(/\s+/).map((s) => s.trim().slice(0, 64)).filter(Boolean))].slice(0, 6);
     if (!terms.length) return [];
 
     const safeLimit = Math.min(MAX_SEARCH_LIMIT, Math.max(1, Math.floor(Number(limit) || 30)));
@@ -591,25 +599,7 @@ export class TenmorDatabase {
       params.push(...allowedSet);
     }
 
-    let rows = /** @type {Array<Record<string, any>>} */ ([]);
-    if (longTerms.length > 0) {
-      const ftsQuery = buildFtsQuery(longTerms);
-      const ftsWhere = ['messages_fts MATCH ?', ...where];
-      const ftsParams = [ftsQuery, ...params];
-      for (const st of shortTerms) {
-        ftsWhere.push("(INSTR(LOWER(m.title), LOWER(?)) > 0 OR INSTR(LOWER(m.summary), LOWER(?)) > 0)");
-        ftsParams.push(st, st);
-      }
-      const sql = `
-        SELECT m.id, m.thread_id, m.sender, m.display_name, m.kind, m.timestamp, m.title, m.summary
-        FROM messages_fts
-        JOIN messages_index m ON m.id = messages_fts.msg_id
-        WHERE ${ftsWhere.join(' AND ')}
-        ORDER BY m.timestamp DESC
-        LIMIT ?
-      `;
-      rows = /** @type {Array<Record<string, any>>} */ (this.db.prepare(sql).all(...ftsParams, allowedSet && allowedSet.size > 400 ? safeLimit * 3 : safeLimit));
-    } else {
+    const runFallbackScan = () => {
       const likeWhere = [...where];
       const likeParams = [...params];
       for (const term of terms) {
@@ -623,7 +613,35 @@ export class TenmorDatabase {
         ORDER BY m.timestamp DESC
         LIMIT ?
       `;
-      rows = /** @type {Array<Record<string, any>>} */ (this.db.prepare(sql).all(...likeParams, allowedSet && allowedSet.size > 400 ? safeLimit * 3 : safeLimit));
+      return /** @type {Array<Record<string, any>>} */ (
+        this.db.prepare(sql).all(...likeParams, allowedSet && allowedSet.size > 400 ? safeLimit * 3 : safeLimit)
+      );
+    };
+
+    let rows = /** @type {Array<Record<string, any>>} */ ([]);
+    if (longTerms.length > 0) {
+      try {
+        const ftsQuery = buildFtsQuery(longTerms);
+        const ftsWhere = ['messages_fts MATCH ?', ...where];
+        const ftsParams = [ftsQuery, ...params];
+        for (const st of shortTerms) {
+          ftsWhere.push("(INSTR(LOWER(m.title), LOWER(?)) > 0 OR INSTR(LOWER(m.summary), LOWER(?)) > 0)");
+          ftsParams.push(st, st);
+        }
+        const sql = `
+          SELECT m.id, m.thread_id, m.sender, m.display_name, m.kind, m.timestamp, m.title, m.summary
+          FROM messages_fts
+          JOIN messages_index m ON m.id = messages_fts.msg_id
+          WHERE ${ftsWhere.join(' AND ')}
+          ORDER BY m.timestamp DESC
+          LIMIT ?
+        `;
+        rows = /** @type {Array<Record<string, any>>} */ (this.db.prepare(sql).all(...ftsParams, allowedSet && allowedSet.size > 400 ? safeLimit * 3 : safeLimit));
+      } catch {
+        rows = runFallbackScan();
+      }
+    } else {
+      rows = runFallbackScan();
     }
 
     const filtered = allowedSet && allowedSet.size > 400

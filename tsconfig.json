@@ -21,6 +21,8 @@
       "react-dom": ["./plugin/node_modules/@types/react-dom/index.d.ts"],
       "react-dom/*": ["./plugin/node_modules/@types/react-dom/*"],
       "lucide": ["./plugin/node_modules/lucide/dist/lucide.d.ts"],
+      "@phosphor-icons/react": ["./plugin/node_modules/@phosphor-icons/react/dist/index.d.ts"],
+      "@phosphor-icons/react/*": ["./plugin/node_modules/@phosphor-icons/react/*"],
       "marked": ["./plugin/node_modules/marked/lib/marked.d.ts"],
       "dompurify": ["./plugin/node_modules/dompurify/dist/purify.es.d.mts"],
       "highlight.js": ["./plugin/node_modules/highlight.js/types/index.d.ts"],

@@ -17,6 +17,7 @@ plugin/dist/
 studio/web/app.js
 studio/web/styles.css
 studio/web/index.html
+studio/web/fonts/
 
 # .NET / Desktop build outputs
 app/bin/

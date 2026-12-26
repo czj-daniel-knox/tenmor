@@ -179,3 +179,37 @@ test('SQL-03: search.messages 接口对桌面端与侧栏开放、对 MCP 严格
     (err) => err.status === 403,
   );
 });
+
+test('SQL-04: FTS5 特殊符号、超长查询与 NUL 字符零崩溃，且关闭后查询/聚合安全降级', (t) => {
+  const dir = mkDir('sqlite-edge-');
+  const db = new TenmorDatabase(dir);
+  let closed = false;
+  t.after(() => {
+    if (!closed) db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  db.upsertMessage({
+    id: 'm-edge-1',
+    thread_id: 'room-edge',
+    sender: 'codex',
+    display_name: 'Codex',
+    kind: 'answer',
+    timestamp: new Date().toISOString(),
+    title: 'C++ 与 "SQL" 边界',
+    summary: '检查 NOT (a:b) --- %_% 特殊字符与 "双引号" 转义是否安全。',
+  });
+
+  for (const q of ['"双引号"', 'NOT (a:b)', 'C++', '---', '%_%', 'a\0b', '"""""', 'OR NEAR *', '测'.repeat(5000)]) {
+    const res = db.searchMessages(q);
+    assert.ok(Array.isArray(res), `查询 ${q.slice(0, 20)} 应安全返回数组`);
+  }
+  assert.equal(db.searchMessages('"双引号"').length, 1);
+  assert.equal(db.searchMessages('NOT (a:b)').length, 1);
+
+  db.close();
+  closed = true;
+  assert.deepEqual(db.searchMessages('双引号'), []);
+  const emptyUsage = db.summarizeUsage('week');
+  assert.equal(emptyUsage.totals.week.calls, 0);
+});

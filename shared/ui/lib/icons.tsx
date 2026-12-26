@@ -5,6 +5,51 @@ import antigravityIcon from '../agents/antigravity.png';
 import piIcon from '../agents/pi.svg';
 import deepseekIcon from '../agents/deepseek.svg';
 import brandIcon from '../brand-icon.png';
+
+// Lobe Icons (MIT) — 精选 AI/Agent 品牌矢量图标
+import claudeBrand from '../assets/brands/claude-color.svg';
+import geminiBrand from '../assets/brands/gemini-color.svg';
+import openaiBrand from '../assets/brands/openai.svg';
+import qwenBrand from '../assets/brands/qwen-color.svg';
+import kimiLightBrand from '../assets/brands/kimi-color.svg';
+import kimiDarkBrand from '../assets/brands/kimi-dark.svg';
+import zhipuBrand from '../assets/brands/zhipu-color.svg';
+import copilotBrand from '../assets/brands/githubcopilot.svg';
+import ollamaBrand from '../assets/brands/ollama.svg';
+import openrouterBrand from '../assets/brands/openrouter.svg';
+import mistralBrand from '../assets/brands/mistral-color.svg';
+import grokBrand from '../assets/brands/grok.svg';
+import minimaxBrand from '../assets/brands/minimax-color.svg';
+import doubaoBrand from '../assets/brands/doubao-color.svg';
+import cursorBrand from '../assets/brands/cursor.svg';
+import windsurfBrand from '../assets/brands/windsurf.svg';
+
+// Phosphor Icons (MIT) — 精选双色 (duotone) 图标用于空状态、设置导航与视觉锚点
+import {
+  SlidersHorizontal as PhSliders,
+  PaintBrushBroad as PhPalette,
+  PlugsConnected as PhPlugs,
+  BookOpenText as PhPlaybooks,
+  AppWindow as PhTools,
+  ShieldCheck as PhShield,
+  ChartDonut as PhUsage,
+  HardDrives as PhStorage,
+  Keyboard as PhKeyboard,
+  Info as PhInfo,
+  ChatsTeardrop as PhChats,
+  FolderOpen as PhFolder,
+  Sparkle as PhSparkle,
+  MagnifyingGlass as PhSearch,
+  Stack as PhLayers,
+  GitDiff as PhDiff,
+  CheckCircle as PhCheckCircle,
+  Pulse as PhActivity,
+  FileText as PhFileText,
+  Notebook as PhNotebook,
+  UsersThree as PhUsers,
+  Tray as PhInbox,
+} from '@phosphor-icons/react';
+
 import {
   Bookmark, BookmarkCheck, ChevronsUpDown, PanelLeft, PanelRight, Search, ChevronDown, ChevronRight, ChevronLeft, ChevronUp,
   Plus, SquarePen, ArrowUp, Square, X, FolderOpen, Folder, Settings, Users, UserPlus, Check, CircleCheck, Archive, ArchiveRestore,
@@ -52,6 +97,43 @@ const iconRegistry: Record<string, IconNodeTuple[]> = {
   FolderPlus, Command, GitBranch, FilePlus2, Link2, Menu, Layers, ScrollText, Timer, ScanEye, LocateFixed, ZoomIn, Zap,
   Infinity: InfinityIcon, MessageCircle,
 } as Record<string, IconNodeTuple[]>;
+
+const DUOTONE_MAP: Record<string, React.ComponentType<{ size?: number; weight?: 'duotone' | 'regular' | 'bold' | 'fill'; className?: string }>> = {
+  SlidersHorizontal: PhSliders,
+  Paintbrush: PhPalette,
+  Plug: PhPlugs,
+  BookOpen: PhPlaybooks,
+  Laptop: PhTools,
+  ShieldCheck: PhShield,
+  Activity: PhUsage,
+  HardDrive: PhStorage,
+  Keyboard: PhKeyboard,
+  Info: PhInfo,
+  MessageCircle: PhChats,
+  MessagesSquare: PhChats,
+  MessageSquare: PhChats,
+  FolderOpen: PhFolder,
+  Sparkles: PhSparkle,
+  Search: PhSearch,
+  Layers: PhLayers,
+  FileDiff: PhDiff,
+  CircleCheck: PhCheckCircle,
+  ListChecks: PhActivity,
+  FileText: PhFileText,
+  StickyNote: PhNotebook,
+  Users: PhUsers,
+  Inbox: PhInbox,
+};
+
+export const DuotoneIcon: React.FC<{ name: string; size?: number; className?: string }> = ({
+  name,
+  size = 16,
+  className = '',
+}) => {
+  const Comp = DUOTONE_MAP[name];
+  if (!Comp) return <Icon name={name} size={size} className={className} />;
+  return <Comp size={size} weight="duotone" className={className ? `ico ph-duo ${className}` : 'ico ph-duo'} />;
+};
 
 export function iconHtml(name: string, size = 16, cls = ''): string {
   const body = iconRegistry[name] || iconRegistry.Info;
@@ -166,7 +248,7 @@ export const GreetingLockup: React.FC = () => (
         <path className="spark spark-b" d="M27 -4 L28.4 0.6 L33 2 L28.4 3.4 L27 8 L25.6 3.4 L21 2 L25.6 0.6 Z" fill="#FDBA74" />
         <circle className="spark spark-c" cx="24" cy="20" r="2.2" fill="#5EEAD4" />
       </g>
-      <text x="300" y="104" textAnchor="middle" fontFamily="'Microsoft YaHei UI','Segoe UI',sans-serif" fontSize="18.5" fontWeight="500" fill="currentColor" letterSpacing="0.4">
+      <text x="300" y="104" textAnchor="middle" fontFamily="'Geist','Microsoft YaHei UI','Segoe UI',sans-serif" fontSize="18" fontWeight="500" fill="currentColor" letterSpacing="0.4">
         Agent 协作室 · Where Agents Work Together
       </text>
       <g transform="translate(522,85)">
@@ -177,6 +259,61 @@ export const GreetingLockup: React.FC = () => (
     </svg>
   </div>
 );
+
+type BrandMatch = { src: string; darkSrc?: string; mono?: boolean; id: string };
+
+const BRAND_RULES: Array<[RegExp, BrandMatch]> = [
+  [/\b(?:deepseek|dsh)\b/i, { id: 'deepseek', src: deepseekIcon }],
+  [/\b(?:claude|anthropic|sonnet|opus|haiku)\b/i, { id: 'claude', src: claudeBrand }],
+  [/\b(?:gemini|google)\b/i, { id: 'gemini', src: geminiBrand }],
+  [/\b(?:qwen|tongyi|dashscope)\b/i, { id: 'qwen', src: qwenBrand }],
+  [/\b(?:kimi|moonshot)\b/i, { id: 'kimi', src: kimiLightBrand, darkSrc: kimiDarkBrand }],
+  [/\b(?:zhipu|glm|bigmodel|chatglm)\b/i, { id: 'zhipu', src: zhipuBrand }],
+  [/\b(?:copilot|github-copilot)\b/i, { id: 'copilot', src: copilotBrand, mono: true }],
+  [/\b(?:ollama)\b/i, { id: 'ollama', src: ollamaBrand, mono: true }],
+  [/\b(?:openrouter)\b/i, { id: 'openrouter', src: openrouterBrand, mono: true }],
+  [/\b(?:mistral|mixtral|codestral)\b/i, { id: 'mistral', src: mistralBrand }],
+  [/\b(?:grok|xai)\b/i, { id: 'grok', src: grokBrand, mono: true }],
+  [/\b(?:minimax|abab)\b/i, { id: 'minimax', src: minimaxBrand }],
+  [/\b(?:doubao|ark|volcengine)\b/i, { id: 'doubao', src: doubaoBrand }],
+  [/\b(?:cursor)\b/i, { id: 'cursor', src: cursorBrand, mono: true }],
+  [/\b(?:windsurf|codeium)\b/i, { id: 'windsurf', src: windsurfBrand, mono: true }],
+  [/\b(?:openai|gpt|chatgpt|o1|o3|o4)\b/i, { id: 'openai', src: openaiBrand, mono: true }],
+];
+
+function matchBrandIcon(text: string): BrandMatch | null {
+  if (!text) return null;
+  for (const [re, match] of BRAND_RULES) {
+    if (re.test(text)) return match;
+  }
+  return null;
+}
+
+export const ModelBrandIcon: React.FC<{ model?: string; fallbackAgent?: any; size?: number; members?: Participant[]; connections?: Connection[] }> = ({
+  model,
+  fallbackAgent,
+  size = 16,
+  members = [],
+  connections = [],
+}) => {
+  const hit = matchBrandIcon(model || '');
+  if (hit) {
+    const style = { ['--sz' as any]: `${size}px` } as React.CSSProperties;
+    return (
+      <span className={`avatar installed ${hit.id} brand-${hit.id}${hit.mono ? ' mono-brand' : ''}`} style={style} aria-hidden="true">
+        {hit.darkSrc ? (
+          <>
+            <img className="for-light" src={hit.src} alt="" />
+            <img className="for-dark" src={hit.darkSrc} alt="" />
+          </>
+        ) : (
+          <img src={hit.src} alt="" />
+        )}
+      </span>
+    );
+  }
+  return <Avatar agent={fallbackAgent} size={size} members={members} connections={connections} />;
+};
 
 export const Avatar: React.FC<{
   agent: any;
@@ -190,22 +327,18 @@ export const Avatar: React.FC<{
   const conn = participant?.connection_id
     ? connections.find((c) => c.id === participant.connection_id) || agent
     : (typeof agent === 'object' ? agent : null);
-  const brand = [
+  const brandText = [
     conn?.id,
     conn?.name,
     conn?.member_name,
     conn?.source,
+    conn?.base_url,
+    conn?.model,
+    participant?.model,
     String(conn?.executable || '').split(/[\\/]/).pop(),
   ].join(' ');
   const style = { ['--sz' as any]: `${size}px` } as React.CSSProperties;
 
-  if ((kind === 'acp' || kind === 'api') && /\b(?:deepseek|dsh)\b/i.test(brand)) {
-    return (
-      <span className="avatar installed deepseek" style={style} aria-hidden="true">
-        <img src={deepseekIcon} alt="" />
-      </span>
-    );
-  }
   if (kind === 'codex') {
     return (
       <span className="avatar installed codex" style={style} aria-hidden="true">
@@ -218,6 +351,21 @@ export const Avatar: React.FC<{
     return (
       <span className={`avatar installed ${kind}`} style={style} aria-hidden="true">
         <img src={kind === 'pi' ? piIcon : antigravityIcon} alt="" />
+      </span>
+    );
+  }
+  const hit = matchBrandIcon(brandText);
+  if (hit) {
+    return (
+      <span className={`avatar installed ${hit.id} brand-${hit.id}${hit.mono ? ' mono-brand' : ''}`} style={style} aria-hidden="true">
+        {hit.darkSrc ? (
+          <>
+            <img className="for-light" src={hit.src} alt="" />
+            <img className="for-dark" src={hit.darkSrc} alt="" />
+          </>
+        ) : (
+          <img src={hit.src} alt="" />
+        )}
       </span>
     );
   }
@@ -326,7 +474,9 @@ export const EmptyMini: React.FC<{ icon: string; title: string; note?: string; c
   children,
 }) => (
   <div className="empty-mini">
-    <Icon name={icon} size={24} />
+    <span className="empty-orb" aria-hidden="true">
+      <DuotoneIcon name={icon} size={22} />
+    </span>
     <b>{title}</b>
     {note && <span>{note}</span>}
     {children}

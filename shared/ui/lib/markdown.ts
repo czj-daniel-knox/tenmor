@@ -15,6 +15,7 @@ import ps from 'highlight.js/lib/languages/powershell';
 import { localReference, webReference } from '../../references.mjs';
 import { beautify } from '../format.js';
 import { baseName } from './helpers.ts';
+import { fileTypeIconHtml } from './filetypes.tsx';
 import { iconHtml } from './icons.tsx';
 
 for (const [lang, syntax] of Object.entries({
@@ -111,6 +112,41 @@ export function highlightCode(text: string, lang = ''): string {
   return escapeHtml(raw);
 }
 
+/**
+ * 将代码文本安全高亮并按行拆分，同时自动闭合与续接跨行 <span class="hljs-...">，
+ * 确保任意未知语言、超长文件或包含恶意 HTML 标签的文本都 100% 经过转义且无未闭合标签。
+ */
+export function highlightCodeLines(text: string, lang = '', maxLines?: number): string[] {
+  const normalized = String(text || '').replace(/\r\n?/g, '\n');
+  const rawLines = maxLines ? normalized.split('\n').slice(0, maxLines) : normalized.split('\n');
+  const joined = rawLines.join('\n');
+  if (!lang || joined.length >= 80000 || !hljs.getLanguage(lang)) {
+    return rawLines.map((ln) => escapeHtml(ln) || ' ');
+  }
+  let highlighted = '';
+  try {
+    highlighted = hljs.highlight(joined, { language: lang, ignoreIllegals: true }).value;
+  } catch {
+    return rawLines.map((ln) => escapeHtml(ln) || ' ');
+  }
+  const split = highlighted.split('\n');
+  const openStack: string[] = [];
+  return rawLines.map((ln, idx) => {
+    const part = split[idx];
+    if (part === undefined) return escapeHtml(ln) || ' ';
+    const prefix = openStack.join('');
+    const tagRe = /<span\b[^>]*>|<\/span>/g;
+    let m: RegExpExecArray | null;
+    while ((m = tagRe.exec(part)) !== null) {
+      if (m[0] === '</span>') openStack.pop();
+      else openStack.push(m[0]);
+    }
+    const suffix = '</span>'.repeat(openStack.length);
+    const out = prefix + part + suffix;
+    return out || ' ';
+  });
+}
+
 const proseCache = new Map<string, string>();
 const MAX_PROSE_CACHE = 400;
 
@@ -153,6 +189,7 @@ export function renderProseHtml(text?: string | null): string {
       .replace(/<li([^>]*)>\s*<span class="todo-box/g, '<li$1 class="todo-item"><span class="todo-box'),
     refs,
     iconHtml,
+    fileTypeIconHtml,
   );
 
   if (proseCache.size >= MAX_PROSE_CACHE) {

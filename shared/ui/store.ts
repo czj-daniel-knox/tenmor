@@ -69,6 +69,7 @@ export interface StoreState {
 
   config: StudioConfig;
   hostTheme: string;
+  accent: 'blue' | 'indigo' | 'emerald' | 'amber';
   threads: Thread[];
   room: RoomData | null;
   connections: Connection[];
@@ -222,6 +223,9 @@ export class StudioStore {
 
       config: {},
       hostTheme: bridge.theme || '',
+      accent: (['blue', 'indigo', 'emerald', 'amber'].includes(String(savedPref('accent', 'blue')))
+        ? savedPref('accent', 'blue')
+        : 'blue') as 'blue' | 'indigo' | 'emerald' | 'amber',
       threads: [],
       room: null,
       connections: [],
@@ -377,10 +381,17 @@ export class StudioStore {
       ? (this.state.hostTheme || (this.darkMedia.matches ? 'dark' : 'light'))
       : (cfg.theme || 'light');
     document.documentElement.dataset.theme = set;
+    document.documentElement.dataset.accent = this.state.accent || 'blue';
     document.documentElement.classList.toggle('reduce', !!cfg.reduce_motion);
     try {
       (window as any).chrome?.webview?.postMessage({ action: 'theme', dark: set === 'dark' });
     } catch {}
+  };
+
+  setAccent = (accent: 'blue' | 'indigo' | 'emerald' | 'amber'): void => {
+    savePref('accent', accent);
+    this.setState({ accent });
+    this.applyTheme();
   };
 
   handleResize = (): void => {

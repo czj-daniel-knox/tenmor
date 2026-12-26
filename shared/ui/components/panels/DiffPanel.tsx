@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { baseName, workspaceDirsOf } from '../../lib/helpers.ts';
+import { FileTypeIcon } from '../../lib/filetypes.tsx';
 import { Avatar, EmptyMini, Icon } from '../../lib/icons.tsx';
 import { useStoreState, type StudioStore } from '../../store.ts';
 import { DiffBlock } from './DocumentViews.tsx';
@@ -218,7 +219,7 @@ export const DiffPanel: React.FC<{ store: StudioStore }> = ({ store }) => {
               data-v={f.path}
               onClick={() => store.loadDiff(f.path).catch(store.fail)}
             >
-              <Icon name="FileCode" size={16} />
+              <FileTypeIcon name={f.path} size={15} />
               <span className="grow clip">{title}</span>
               {fc > 0 && <small className="accent">{fc}</small>}
               <small className="plus">+{f.added}</small>
@@ -230,7 +231,10 @@ export const DiffPanel: React.FC<{ store: StudioStore }> = ({ store }) => {
 
       <div className="diff-stage">
         <div className="diff-stage-head">
-          <strong className="clip" data-tip={d.selected_file || ''}>{d.selected_file}</strong>
+          <span className="inline clip">
+            <FileTypeIcon name={d.selected_file || ''} size={14} />
+            <strong className="clip" data-tip={d.selected_file || ''}>{d.selected_file}</strong>
+          </span>
           <div className="inline">
             {d.truncated && <small className="muted">节选</small>}
             <button

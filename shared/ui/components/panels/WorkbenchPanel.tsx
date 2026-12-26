@@ -1,7 +1,8 @@
 import React, { useRef } from 'react';
 import { fmtTimeSec, formatBytes, shortTime } from '../../lib/helpers.ts';
+import { FileTypeIcon } from '../../lib/filetypes.tsx';
 import { Avatar, EmptyMini, Icon } from '../../lib/icons.tsx';
-import { highlightCode, renderProseHtml } from '../../lib/markdown.ts';
+import { highlightCodeLines, renderProseHtml } from '../../lib/markdown.ts';
 import { useStoreState, type StudioStore } from '../../store.ts';
 import type { ArtifactManifest, ReviewAnnotation, WorkbenchPreview } from '../../types.ts';
 import { CsvTable, DocxView, OpenerSplitButton, XlsxView } from './DocumentViews.tsx';
@@ -307,15 +308,14 @@ const PreviewStage: React.FC<{ store: StudioStore; preview: WorkbenchPreview }> 
     } else if (isMdRendered) {
       mediaNode = <div className="viewer-md prose" dangerouslySetInnerHTML={{ __html: renderProseHtml(preview.text || '') }} />;
     } else {
-      const rawLines = String(preview.text || '').split('\n').slice(0, 600);
       const ext = preview.name.split('.').pop()?.toLowerCase() || '';
-      const hl = highlightCode(preview.text || '', ext).split('\n');
+      const hlLines = highlightCodeLines(preview.text || '', ext, 600);
       mediaNode = (
         <div className="viewer-code wb-code-box">
-          {rawLines.map((ln, idx) => (
+          {hlLines.map((lineHtml, idx) => (
             <div className="source-line" key={idx}>
               <span>{idx + 1}</span>
-              <code dangerouslySetInnerHTML={{ __html: hl[idx] ?? (ln || ' ') }} />
+              <code dangerouslySetInnerHTML={{ __html: lineHtml }} />
             </div>
           ))}
         </div>
@@ -936,7 +936,6 @@ export const WorkbenchPanel: React.FC<{ store: StudioStore }> = ({ store }) => {
 
   const renderCard = (it: any, isReg: boolean) => {
     const ver = isReg ? (it.versions || []).at(-1) : null;
-    const iconName = KIND_ICON[it.kind] || KIND_ICON.other;
     const inMan = isReg && manifestSet.has(it.id);
     const val = encodeURIComponent(JSON.stringify({ relative: it.relative, root: it.root || '' }));
     return (
@@ -950,7 +949,7 @@ export const WorkbenchPanel: React.FC<{ store: StudioStore }> = ({ store }) => {
           onClick={() => store.previewArtifact(it.relative, it.root || '').catch(store.fail)}
         >
           <span className={`wb-file-ico ${it.kind}`}>
-            <Icon name={iconName} size={16} />
+            <FileTypeIcon name={it.name} kind={it.kind} size={18} />
           </span>
           <div className="grow clip">
             <div className="wb-file-name">

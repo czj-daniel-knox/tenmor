@@ -36,7 +36,7 @@ hr { height: 1px; border: 0; background: var(--line); margin: 4px 4px; }
 small, .muted, time, .hint, kbd { font-family: inherit; font-size: 11.5px; color: var(--muted); }
 small { display: block; }
 kbd { font-size: 10.5px; opacity: .75; font-variant-numeric: tabular-nums; }
-pre, code { font-family: "Cascadia Code", "Cascadia Mono", Consolas, "Microsoft YaHei", monospace; font-size: 12px; font-variant-ligatures: none; }
+pre, code { font-family: var(--font-mono); font-size: 12px; font-variant-ligatures: none; }
 pre { overflow: auto; max-height: 340px; margin: 5px 0 10px; padding: 9px 10px; border-radius: 9px; background: var(--tone); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.58; }
 
 textarea, input:not([type=checkbox], [type=radio], [type=file], [type=range]) {
@@ -69,10 +69,10 @@ textarea:focus, input:not([type=checkbox], [type=radio], [type=range]):focus {
 .icon-btn:hover, .compact:hover { color: var(--ink); }
 .compact, .subtle, .text-link, .back { font-size: 12px; min-height: 26px; padding: 3px 7px; gap: 5px; color: var(--muted); }
 .primary, .outline { font-weight: 500; padding: 5px 12px; font-size: 12.5px; min-height: 30px; border-radius: 8px; }
-.primary, .primary.compact, .send, .icon-btn.send { background: #2563eb; color: #ffffff; font-weight: 600; }
-.primary:not(:disabled):hover, .primary.compact:not(:disabled):hover, .send:not(:disabled):hover, .icon-btn.send:not(:disabled):hover { background: #1d4ed8; color: #ffffff; }
-[data-theme=dark] .primary, [data-theme=dark] .primary.compact, [data-theme=dark] .send, [data-theme=dark] .icon-btn.send { background: #2f6fe8; color: #ffffff; }
-[data-theme=dark] .primary:not(:disabled):hover, [data-theme=dark] .primary.compact:not(:disabled):hover, [data-theme=dark] .send:not(:disabled):hover, [data-theme=dark] .icon-btn.send:not(:disabled):hover { background: #4381f4; color: #ffffff; }
+.primary, .primary.compact, .send, .icon-btn.send { background: var(--accent-solid); color: #ffffff; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 1px 2px rgba(15, 23, 42, .12); }
+.primary:not(:disabled):hover, .primary.compact:not(:disabled):hover, .send:not(:disabled):hover, .icon-btn.send:not(:disabled):hover { background: var(--accent-solid-hover); color: #ffffff; }
+[data-theme=dark] .primary, [data-theme=dark] .primary.compact, [data-theme=dark] .send, [data-theme=dark] .icon-btn.send { background: var(--accent-solid); color: #ffffff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 1px 3px rgba(0, 0, 0, .28); }
+[data-theme=dark] .primary:not(:disabled):hover, [data-theme=dark] .primary.compact:not(:disabled):hover, [data-theme=dark] .send:not(:disabled):hover, [data-theme=dark] .icon-btn.send:not(:disabled):hover { background: var(--accent-solid-hover); color: #ffffff; }
 .primary.compact { min-height: 26px; padding: 3px 10px; font-size: 12px; }
 .subtle { justify-content: flex-start; }
 .text-link, .back { color: var(--accent); }
@@ -96,6 +96,15 @@ textarea:focus, input:not([type=checkbox], [type=radio], [type=range]):focus {
 .avatar.installed.pi img, .avatar.installed.codex img { width: 92%; height: 92%; }
 .avatar.installed .for-dark, [data-theme=dark] .avatar.installed .for-light { display: none; }
 [data-theme=dark] .avatar.installed .for-dark { display: block; }
+[data-theme=dark] .avatar.mono-brand img { filter: invert(1) brightness(.94); }
+
+/* 双主题 Catppuccin 文件类型图标与 Phosphor 双色图标 */
+.ft-ico { display: inline-grid; place-items: center; flex: none; vertical-align: middle; line-height: 1; }
+.ft-ico img { width: 100%; height: 100%; object-fit: contain; grid-row: 1; grid-column: 1; display: block; pointer-events: none; -webkit-user-drag: none; }
+.ft-ico .for-dark, [data-theme=dark] .ft-ico .for-light { display: none; }
+[data-theme=dark] .ft-ico .for-dark { display: block; }
+.ft-ico.ft-inline { display: inline-grid; vertical-align: -2.5px; margin-right: 4px; }
+.ph-duo { flex-shrink: 0; vertical-align: middle; }
 
 /* 重叠微头像栈 */
 .people { gap: 0; padding: 3px 6px 3px 4px; margin-right: 4px; border-radius: 99px; border: 1px solid transparent; transition: background-color .15s, border-color .15s; }

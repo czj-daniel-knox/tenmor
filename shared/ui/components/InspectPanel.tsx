@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { FileTypeIcon } from '../lib/filetypes.tsx';
 import { Icon } from '../lib/icons.tsx';
 import { useStoreState, type StudioStore } from '../store.ts';
 import type { PanelKind } from '../types.ts';
@@ -91,7 +92,7 @@ export const InspectPanel: React.FC<{ store: StudioStore }> = ({ store }) => {
                         data-tip={tab.info?.relative || tab.info?.path || tab.ref || name}
                         onClick={() => store.selectViewerTab(tab.id)}
                       >
-                        <Icon name="FileText" size={13} />
+                        <FileTypeIcon name={name} kind={tab.info?.kind} size={14} />
                         <span className="clip">{name}</span>
                       </button>
                       <button

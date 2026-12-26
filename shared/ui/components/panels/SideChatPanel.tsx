@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Avatar, Icon } from '../../lib/icons.tsx';
+import { Avatar, DuotoneIcon, Icon } from '../../lib/icons.tsx';
 import { renderProseHtml } from '../../lib/markdown.ts';
 import { useStoreState, type StudioStore } from '../../store.ts';
 
@@ -38,7 +38,7 @@ export const SideChatBody: React.FC<{ store: StudioStore }> = ({ store }) => {
       {isEmpty ? (
         <div className="side-empty">
           <div className="side-empty-ico">
-            <Icon name="MessageCircle" size={18} />
+            <DuotoneIcon name="MessageCircle" size={22} />
           </div>
           <b>侧边聊天</b>
           <span>独立追问，不写入主对话</span>

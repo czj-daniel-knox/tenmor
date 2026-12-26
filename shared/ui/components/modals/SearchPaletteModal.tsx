@@ -5,7 +5,7 @@ import { useStoreState, type StudioStore } from '../../store.ts';
 import type { MessageSearchHit } from '../../types.ts';
 
 function HighlightSnippet({ text, terms }: { text: string; terms: string[] }) {
-  const cleanTerms = terms.filter(Boolean);
+  const cleanTerms = [...new Set(terms.filter(Boolean))].sort((a, b) => b.length - a.length);
   if (!cleanTerms.length || !text) return <>{text}</>;
   const escaped = cleanTerms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const re = new RegExp(`(${escaped.join('|')})`, 'gi');

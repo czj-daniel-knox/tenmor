@@ -13,7 +13,19 @@
 #history, #bottom { width: calc(100% - 48px); max-width: 780px; margin-inline: auto; }
 #history { padding: 16px 0 36px; }
 #bottom { position: relative; padding-top: 6px; margin-bottom: 8px; flex: none; background: linear-gradient(to bottom, transparent, var(--canvas) 12px); }
-.blank #bottom { margin-block: auto; max-width: 660px; translate: 0 -2vh; }
+.blank #center {
+  background-image:
+    radial-gradient(ellipse 68% 48% at 50% 34%, color-mix(in srgb, var(--accent) 7%, transparent) 0%, transparent 72%),
+    radial-gradient(color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+  background-position: center, center;
+}
+[data-theme=dark] .blank #center {
+  background-image:
+    radial-gradient(ellipse 66% 46% at 50% 34%, color-mix(in srgb, var(--accent) 10%, transparent) 0%, transparent 72%),
+    radial-gradient(rgba(255, 255, 255, .052) 1px, transparent 1px);
+}
+.blank #bottom { margin-block: auto; max-width: 660px; translate: 0 -2vh; background: transparent; }
 .blank #feed, .greeting { display: none; }
 .blank .greeting { display: flex; gap: 8px; align-items: center; flex-direction: column; margin: 0 0 14px; }
 .greeting .brand { flex: none; object-fit: contain; filter: drop-shadow(0 10px 22px rgba(99, 102, 241, .18)); }
@@ -134,9 +146,12 @@
 [data-theme=dark] .prose :not(pre) > code { background: color-mix(in srgb, #fff 9%, transparent); color: #c9dcff; }
 .prose :is(a, .local-ref) { font-weight: 500; color: var(--accent); text-decoration: none; text-underline-offset: 3px; }
 .prose :is(.local-ref, a):hover { text-decoration: underline; background: transparent; }
-.prose .local-ref { display: inline; vertical-align: baseline; white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: inherit; user-select: text; }
+.prose .local-ref { display: inline; vertical-align: baseline; white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: inherit; user-select: text; padding: 1px 5px; margin: 0 1px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 6.5%, transparent); transition: background-color .14s; }
+.prose .local-ref:hover { background: color-mix(in srgb, var(--accent) 13%, transparent); text-decoration: none; }
 .prose .local-ref .ico { display: inline-block; vertical-align: -2px; margin-right: 3px; width: 14px; height: 14px; opacity: .85; }
-.prose .local-ref > span { display: inline; white-space: normal; overflow: visible; overflow-wrap: anywhere; color: inherit; }
+.prose .local-ref > .ft-ico { display: inline-grid; width: 14px; height: 14px; vertical-align: -2.5px; margin-right: 4px; }
+.prose .local-ref > .ft-ico img { width: 14px; height: 14px; max-width: 14px; max-height: 14px; }
+.prose .local-ref > span:not(.ft-ico) { display: inline; white-space: normal; overflow: visible; overflow-wrap: anywhere; color: inherit; }
 
 .table-wrap { max-width: 100%; overflow-x: auto; margin: .95em 0 1.15em; border: 0; border-radius: 0; background: transparent; }
 .prose table { border-collapse: collapse; font-size: 12.5px; width: 100%; min-width: 300px; font-variant-numeric: tabular-nums; }
@@ -157,13 +172,22 @@
 .msg-meta b { color: var(--muted); font-weight: 500; flex: none; }
 .msg-meta span { color: var(--ink); white-space: pre-wrap; }
 
-.hljs-keyword, .hljs-selector-tag, .hljs-literal { color: #9058c0; }
-.hljs-string, .hljs-addition { color: #228566; }
-.hljs-title, .hljs-number, .hljs-attr, .hljs-attribute { color: #1f69cd; }
-.hljs-comment, .hljs-quote { color: var(--muted); }
-[data-theme=dark] .hljs-keyword, [data-theme=dark] .hljs-literal { color: #e0a3ff; }
-[data-theme=dark] .hljs-string { color: #a2d9b2; }
-[data-theme=dark] :is(.hljs-number, .hljs-title, .hljs-attr) { color: #88bafe; }
+/* Catppuccin Latte (浅) / Mocha (深) 柔和代码高亮色板 */
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section { color: #8839ef; }
+.hljs-string, .hljs-addition, .hljs-regexp { color: #40a02b; }
+.hljs-title, .hljs-title.function_, .hljs-attr, .hljs-attribute { color: #1e66f5; }
+.hljs-number, .hljs-symbol, .hljs-meta { color: #fe640b; }
+.hljs-type, .hljs-built_in, .hljs-class .hljs-title { color: #df8e1d; }
+.hljs-variable, .hljs-params { color: #4c4f69; }
+.hljs-deletion { color: #d20f39; }
+.hljs-comment, .hljs-quote { color: var(--sub); font-style: italic; }
+[data-theme=dark] .hljs-keyword, [data-theme=dark] .hljs-selector-tag, [data-theme=dark] .hljs-literal, [data-theme=dark] .hljs-section { color: #cba6f7; }
+[data-theme=dark] .hljs-string, [data-theme=dark] .hljs-addition, [data-theme=dark] .hljs-regexp { color: #a6e3a1; }
+[data-theme=dark] :is(.hljs-title, .hljs-title.function_, .hljs-attr, .hljs-attribute) { color: #89b4fa; }
+[data-theme=dark] :is(.hljs-number, .hljs-symbol, .hljs-meta) { color: #fab387; }
+[data-theme=dark] :is(.hljs-type, .hljs-built_in, .hljs-class .hljs-title) { color: #f9e2af; }
+[data-theme=dark] :is(.hljs-variable, .hljs-params) { color: #cdd6f4; }
+[data-theme=dark] .hljs-deletion { color: #f38ba8; }
 .long { max-height: 440px; overflow: hidden; mask-image: linear-gradient(black 78%, transparent); }
 
 /* 协作进度块与附件条目 */
@@ -181,8 +205,9 @@
 .plan-step.failed .ico, .plan-step.attention .ico { color: var(--warn); }
 
 .message .file-line { margin-top: 14px; }
-.file-line { border: 1px solid var(--line); background: var(--field); border-radius: 10px; margin: 6px 0; min-height: 48px; padding: 7px 10px; display: flex; align-items: center; font-size: 12.5px; gap: 8px; }
-.file-ico { color: var(--accent); width: 29px; height: 29px; border-radius: 8px; background: var(--accent-bg); display: grid; place-items: center; flex: none; }
+.file-line { border: 1px solid var(--line); background: var(--field); border-radius: 10px; margin: 6px 0; min-height: 48px; padding: 7px 10px; display: flex; align-items: center; font-size: 12.5px; gap: 9px; box-shadow: inset 0 1px 0 var(--edge-top); transition: border-color .15s, background-color .15s; }
+.file-line:hover { border-color: var(--border); }
+.file-ico { width: 32px; height: 32px; border-radius: 8px; background: var(--tone); border: 1px solid var(--line); display: grid; place-items: center; flex: none; }
 .file-line .compact { border: 1px solid var(--line); padding: 2px 8px; color: var(--ink); }
 .file-line small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .file-chips, #attachments, #task-files { display: flex; flex-wrap: wrap; gap: 5px; }

@@ -23,7 +23,7 @@ import {CodexWatchManager} from '../../plugin/server/codex-watcher.mjs';
 import {operations} from './operations.mjs';
 
 export const version=APP_VERSION;
-const assets={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/styles.css':'styles.css','/favicon.svg':'favicon.svg','/favicon.png':'favicon.png'};
+const assets={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/styles.css':'styles.css','/favicon.svg':'favicon.svg','/favicon.png':'favicon.png','/fonts/geist.woff2':'fonts/geist.woff2','/fonts/geist-mono.woff2':'fonts/geist-mono.woff2'};
 function json(res,status,value) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(value??{}));
@@ -68,10 +68,13 @@ export async function listen({port=47821,dataDir=DEFAULT_DATA_DIR,execute,regist
       if(req.method==='GET' && route.pathname==='/api/health') return json(res,200,{app:'AgentCollab',version,ok:true,pid:process.pid});
       if(req.method==='GET' && Object.hasOwn(assets,route.pathname)) {
         const file=assets[route.pathname];
-        const content=fs.readFileSync(path.join(ROOT,'studio','web',file));
+        const abs=path.join(ROOT,'studio','web',file);
+        if(!fs.existsSync(abs)) return json(res,404,{error:'资源不存在'});
+        const content=fs.readFileSync(abs);
         const ext=path.extname(file);
-        const type=({'.svg':'image/svg+xml','.png':'image/png','.html':'text/html','.css':'text/css','.js':'text/javascript'})[ext];
-        res.writeHead(200,{'Content-Type':ext==='.png'?type:type+'; charset=utf-8'});res.end(content);return;
+        const type=({'.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.html':'text/html','.css':'text/css','.js':'text/javascript'})[ext];
+        const binary=ext==='.png'||ext==='.woff2';
+        res.writeHead(200,{'Content-Type':binary?type:type+'; charset=utf-8'});res.end(content);return;
       }
       const auth=String(req.headers.authorization||'');
       const role=auth==='Bearer '+token?'desktop':auth==='Bearer '+pluginToken?'plugin':auth==='Bearer '+mcpToken?'mcp':'';

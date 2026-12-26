@@ -1,7 +1,8 @@
 import React from 'react';
 import { approvals, modes, strategies } from '../../../policy.mjs';
+import { APP_VERSION } from '../../../version.mjs';
 import { formatBytes, modelFull } from '../../lib/helpers.ts';
-import { AppBrandIcon, Avatar, BrandLogo, EmptyMini, Icon } from '../../lib/icons.tsx';
+import { AppBrandIcon, Avatar, BrandLogo, DuotoneIcon, EmptyMini, Icon } from '../../lib/icons.tsx';
 import { UsageNote } from '../../lib/policy-ui.tsx';
 import { useStoreState, type StudioStore } from '../../store.ts';
 import type { Connection } from '../../types.ts';
@@ -13,7 +14,7 @@ export const SETTINGS_NAV: Array<[string, string, string]> = [
   ['connections', 'Plug', 'Agent 与模型'],
   ['playbooks', 'BookOpen', '协作剧本'],
   ['tools', 'Laptop', '本地工具'],
-  ['permissions', 'Shield', '工作区与权限'],
+  ['permissions', 'ShieldCheck', '工作区与权限'],
   ['usage', 'Activity', '用量与额度'],
   ['storage', 'HardDrive', '存储与缓存'],
   ['keys', 'Keyboard', '快捷键'],
@@ -232,6 +233,26 @@ export const SettingsModal: React.FC<{ store: StudioStore; activeTab: string }> 
                   <span>
                     <Icon name={icon} size={16} /> {lbl} {cfg.theme === id && <Icon name="Check" size={16} className="accent" />}
                   </span>
+                </button>
+              ))}
+            </div>
+            <div className="settings-sec-head"><h4>强调色</h4></div>
+            <div className="accent-swatches">
+              {([
+                ['blue', '极昼蓝', '#2563eb'],
+                ['indigo', '榫卯靛紫', '#5e6ad2'],
+                ['emerald', '松烟青绿', '#158063'],
+                ['amber', '暖曜琥珀', '#c26d18'],
+              ] as const).map(([id, lbl, color]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`accent-pill${st.accent === id ? ' on' : ''}`}
+                  data-a={`accent-${id}`}
+                  onClick={() => store.setAccent(id)}
+                >
+                  <i style={{ background: color }} />
+                  <span>{lbl}</span>
                 </button>
               ))}
             </div>
@@ -596,7 +617,7 @@ export const SettingsModal: React.FC<{ store: StudioStore; activeTab: string }> 
               榫合 <span className="brand-divider" aria-hidden="true">|</span> Tenmor
             </h2>
             <p className="muted">Agent 协作室 · Where Agents Work Together</p>
-            <p>3.2.0 · Windows x64</p>
+            <p>{APP_VERSION} · Windows x64</p>
             <button
               type="button"
               className="outline with-label"
@@ -627,7 +648,7 @@ export const SettingsModal: React.FC<{ store: StudioStore; activeTab: string }> 
             data-a={`prefs-${id}`}
             onClick={() => store.openSettings(id)}
           >
-            <Icon name={icon} size={16} />
+            <DuotoneIcon name={icon} size={16} />
             <span className="grow clip">{name}</span>
           </button>
         ))}

@@ -1,7 +1,8 @@
 import React from 'react';
 import { formatBytes } from '../../lib/helpers.ts';
+import { FileTypeIcon } from '../../lib/filetypes.tsx';
 import { EmptyMini, Icon } from '../../lib/icons.tsx';
-import { highlightCode, renderProseHtml } from '../../lib/markdown.ts';
+import { highlightCodeLines, renderProseHtml } from '../../lib/markdown.ts';
 import { useStoreState, type StudioStore } from '../../store.ts';
 import { CsvTable, DocxView, OpenerSplitButton, XlsxView } from './DocumentViews.tsx';
 
@@ -88,7 +89,7 @@ export const FileViewerPanel: React.FC<{ store: StudioStore }> = ({ store }) => 
                   data-v={target}
                   onClick={() => store.openFileInSidebar(target).catch(store.fail)}
                 >
-                  <Icon name="FileCode" size={16} />
+                  <FileTypeIcon name={c.relative} size={15} />
                   <span className="grow clip">{c.relative}</span>
                   <small>{formatBytes(c.bytes)}</small>
                 </button>
@@ -196,20 +197,19 @@ export const FileViewerPanel: React.FC<{ store: StudioStore }> = ({ store }) => 
     if (mdRendered) {
       contentNode = <div className="viewer-md prose" dangerouslySetInnerHTML={{ __html: renderProseHtml(info.text) }} />;
     } else {
-      const rawLines: string[] = String(info.text).split('\n');
-      const hl = info.lang ? highlightCode(info.text, info.lang).split('\n') : null;
+      const hlLines = info.lang ? highlightCodeLines(info.text, info.lang) : null;
+      const rawLines: string[] = hlLines ? [] : String(info.text).replace(/\r\n?/g, '\n').split('\n');
       contentNode = (
         <div className="viewer-code">
-          {rawLines.map((lineText, i) => {
+          {(hlLines || rawLines).map((lineVal, i) => {
             const ln = (info.first || 1) + i;
-            const codeHtml = hl && hl[i] != null ? hl[i] : null;
             return (
               <div className={`source-line${ln === info.line ? ' line-selected' : ''}`} key={ln}>
                 <span>{ln}</span>
-                {codeHtml != null ? (
-                  <code dangerouslySetInnerHTML={{ __html: codeHtml || ' ' }} />
+                {hlLines ? (
+                  <code dangerouslySetInnerHTML={{ __html: lineVal }} />
                 ) : (
-                  <code>{lineText || ' '}</code>
+                  <code>{lineVal || ' '}</code>
                 )}
               </div>
             );

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { effectiveEffort, effortLabel, isTopEffort } from '../../lib/helpers.ts';
-import { Avatar, Icon } from '../../lib/icons.tsx';
+import { Icon, ModelBrandIcon } from '../../lib/icons.tsx';
 import type { StudioStore } from '../../store.ts';
 import type { Connection, ModelOption, Participant, PopoverRect } from '../../types.ts';
 
@@ -236,7 +236,7 @@ export const ModelEffortPopover: React.FC<Props> = ({
                 data-tip={m.id}
                 onClick={() => store.selectModelItem(m).catch(store.fail)}
               >
-                <Avatar agent={connection} size={17} connections={store.state.connections} />
+                <ModelBrandIcon model={m.id || m.name} fallbackAgent={connection} size={17} connections={store.state.connections} />
                 <span className="clip grow">{m.name || m.id}</span>
                 {active && eff && <small className={`cur-effort ${isTop ? 'ultra' : ''}`}>{effortLabel(m, eff)}</small>}
                 {active && <Icon name="Check" size={16} className="accent" />}

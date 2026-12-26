@@ -404,6 +404,8 @@ try {
   });
   await page.reload();
   await page.waitForSelector('#composer');
+  const refIconBox = await page.locator('.local-ref .ft-ico').first().boundingBox();
+  assert.ok(refIconBox && refIconBox.width >= 12 && refIconBox.width <= 18 && refIconBox.height <= 18, `行内文件图标尺寸异常: ${JSON.stringify(refIconBox)}`);
   await page.locator('.local-ref').filter({ hasText: '2026产品方案.md' }).click();
   await page.locator('.viewer-md').waitFor();
   await page.locator('.local-ref').filter({ hasText: '项目汇报.docx' }).click();
@@ -721,6 +723,13 @@ try {
   await click(page, 'prefs-general');
   await page.locator('.settings-group').first().waitFor();
   await shot(page, '28-light-settings-general');
+  await click(page, 'prefs-appearance');
+  await page.locator('.accent-swatches').waitFor();
+  await click(page, 'accent-indigo');
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.accent), 'indigo');
+  await shot(page, '28b-light-settings-appearance');
+  await click(page, 'accent-blue');
   await page.keyboard.press('Escape');
 
   // 12k. SQLite FTS5 跨会话聊天正文全文检索 + 高亮片段 + 点击跨会话直达定位

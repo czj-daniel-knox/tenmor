@@ -1,6 +1,7 @@
 import React from 'react';
 import { capability, currentPreset, effectiveApproval, strategies } from '../../policy.mjs';
 import { baseName, statusLabel } from './helpers.ts';
+import { FileTypeIcon } from './filetypes.tsx';
 import { Icon } from './icons.tsx';
 import type { FollowupItem, PermissionMode, RunAccounting, StrategyMode, TaskBrief } from '../types.ts';
 import type { StoreState, StudioStore } from '../store.ts';
@@ -70,7 +71,7 @@ export const FileLine: React.FC<{
   return (
     <div className="file-line" data-tip={file}>
       <span className="file-ico">
-        <Icon name={img ? 'Eye' : doc ? 'FileText' : 'FileCode'} size={18} />
+        <FileTypeIcon name={file} size={20} />
       </span>
       <div className="grow clip">
         <strong>{baseName(file)}</strong>
