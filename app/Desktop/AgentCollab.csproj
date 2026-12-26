@@ -9,7 +9,7 @@
   <ApplicationIcon>app.ico</ApplicationIcon>
   <Company>Tenmor</Company>
   <Product>榫合 | Tenmor</Product>
-  <Version>3.3.0</Version>
+  <Version>3.4.0</Version>
   <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   <PlatformTarget>x64</PlatformTarget>
  </PropertyGroup>

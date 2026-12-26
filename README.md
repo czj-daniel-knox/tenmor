@@ -190,7 +190,7 @@ tenmor/
 ├─ scripts/               # Windows 发行包打包脚本（scripts/package-win.ps1，内置隐私扫描与 SHA-256 生成）
 ├─ shared/                # React 19 + TypeScript 共享前端（shared/ui/）、单向分层样式（styles/）、能力策略与领域类型契约
 ├─ studio/                # 本机守护进程、SQLite WAL/FTS5 索引与账本（db.mjs）、模块化调度与路由、产物工作台、Office 预览与 Worktree
-└─ tests/                 # 128 项 node:test 单元/集成测试与 4 套 Playwright 端到端 UI 验收脚本
+└─ tests/                 # 129 项 node:test 单元/集成测试与 4 套 Playwright 端到端 UI 验收脚本
 ```
 
 ---
@@ -236,10 +236,10 @@ tenmor/
 
 ### 方式一：Windows 一键安装包（推荐，免编译）
 
-1. 前往 [GitHub Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 **`Tenmor-v3.3.0-win-x64.zip`**；
+1. 前往 [GitHub Releases](https://github.com/czj-daniel-knox/tenmor/releases/latest) 下载最新的 **`Tenmor-v3.4.0-win-x64.zip`**；
 2. *可选校验*：核对同页 `SHA256SUMS.txt`：
    ```powershell
-   Get-FileHash .\Tenmor-v3.3.0-win-x64.zip -Algorithm SHA256
+   Get-FileHash .\Tenmor-v3.4.0-win-x64.zip -Algorithm SHA256
    ```
 3. 解压到本地目录，双击 **`Install.cmd`**：
    - 自动检测 Node.js 22+ 与 .NET 8 Windows Desktop Runtime（缺失时支持 `winget` 一键补齐）；

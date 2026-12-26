@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = '3.3.0'
+  [string]$Version = '3.4.0'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -44,6 +44,7 @@ $copyItems = @(
   'Uninstall.ps1',
   'Uninstall.cmd',
   'README.md',
+  'THIRD_PARTY_NOTICES.md',
   'LICENSE',
   'package.json'
 )

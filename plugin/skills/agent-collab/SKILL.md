@@ -3,7 +3,7 @@ name: agent-collab
 description: 用户明确要求使用 Agent 协作室进行多 Agent 协作、打开工作台或侧栏、查看成员与活动、跟踪现有 Codex 任务、派单和交棒时使用。
 ---
 
-# Agent 协作室 3.3.0
+# Agent 协作室 3.4.0
 
 用户希望打开侧栏时调用 `collab_open_chat`，希望打开独立应用时调用 `collab_open_studio`。两端连接同一本机服务。打开界面、查看活动和监听状态本身不产生模型请求。
 
